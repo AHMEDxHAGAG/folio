@@ -1,4 +1,4 @@
-// A leaf in the air on screen: the simulated sheet (sheet.js) drawn smoothly, and what it does to the light.
+// A leaf in the air on screen: its points (bend.js puts them where they go), and what it does to the light.
 //
 // Light: between one sheet and the next (page, leaf, …, page) there is a pocket that is open at the head, the tail and
 // the outer edges. How much of the room each point in it sees is the opening's outline as seen from there, which has an
@@ -11,12 +11,24 @@
 import * as THREE from 'three';
 import { NARC, NLAY, STATIONS } from './block.js';
 import { ROWS, rowCoord } from './lightfield.js';
-import { NU, NV, UCOL } from './sheet.js';
 import { clamp, smoothstep } from './anim.js';
 
 export const MAXL = 5; // leaves in the air at once that light and shade each other
+// the grid the light and the shadow see a leaf by: cells across it, small near the gutter, and up the page
+const NU = 19;
+const NV = 14;
 const N1 = NU + 1;
-const NN = N1 * (NV + 1);
+export const NN = N1 * (NV + 1);
+/** Where the columns lie across the leaf (fraction of its width). */
+const UCOL = (() => {
+  const h = [];
+  for (let i = 0; i < NU; i++) h.push(0.5 + 0.5 * smoothstep(0, 7, i));
+  const sum = h.reduce((a, b) => a + b, 0);
+  const u = new Float64Array(N1);
+  for (let i = 0; i < NU; i++) u[i + 1] = u[i] + h[i] / sum;
+  u[NU] = 1;
+  return u;
+})();
 const NC = NARC + 1;
 /** Rows a leaf is drawn with: the light map's own, and more between them. */
 export const LV = (() => {
@@ -29,48 +41,9 @@ export const LV = (() => {
 })();
 export const NR = LV.length;
 
-// ------------------------------------------------------------------ drawing the sheet
-/** Weights that take values at knots `K` smoothly to `t` (cubic, through the knots): [first knot, w0, w1, w2, w3]. */
-function cubicAt(K, t) {
-  const n = K.length - 1;
-  let i = 0;
-  while (i < n - 1 && K[i + 1] < t) i++;
-  const h = K[i + 1] - K[i];
-  const s = clamp((t - K[i]) / h, 0, 1);
-  const h00 = (1 + 2 * s) * (1 - s) * (1 - s);
-  const h10 = s * (1 - s) * (1 - s) * h;
-  const h01 = s * s * (3 - 2 * s);
-  const h11 = s * s * (s - 1) * h;
-  const w = [0, h00, h01, 0];
-  // slopes at the two knots, from their neighbours
-  const slope = (k, f) => {
-    if (k === 0) {
-      w[1 - i + 1] += f / (K[1] - K[0]);
-      w[0 - i + 1] -= f / (K[1] - K[0]);
-      return;
-    }
-    if (k === n) {
-      w[n - i + 1] += f / (K[n] - K[n - 1]);
-      w[n - 1 - i + 1] -= f / (K[n] - K[n - 1]);
-      return;
-    }
-    const a = K[k] - K[k - 1];
-    const b = K[k + 1] - K[k];
-    // (weighted so the nearer neighbour counts more)
-    const wa = b / (a + b) / a;
-    const wb = a / (a + b) / b;
-    w[k + 1 - i + 1] += f * wb;
-    w[k - i + 1] += f * (wa - wb);
-    w[k - 1 - i + 1] -= f * wa;
-  };
-  slope(i, h10);
-  slope(i + 1, h11);
-  return [i - 1, ...w];
-}
-const WU = Array.from({ length: NC }, (_, i) => cubicAt(UCOL, STATIONS[i]));
+// ------------------------------------------------------------------ drawing the leaf
 const VK = Array.from({ length: NV + 1 }, (_, j) => j / NV);
-const WV = LV.map((v) => cubicAt(VK, v));
-// … and back: the simulation's columns and rows among the drawn ones
+// that grid's columns and rows among the drawn ones
 const AT_U = Array.from(UCOL, (u) => {
   let i = 0;
   while (i < NC - 2 && STATIONS[i + 1] < u) i++;
@@ -85,7 +58,7 @@ const AT_V = VK.map((v) => {
 const LIFT = 0.006; // a page lies this far over the stack's own surface (cm) …
 const OUT = STATIONS.map((t) => Math.min(1, t / 0.02)); // … but all of them start at the very bottom of the gutter
 
-// the light's own coarse grid over a sheet: these columns and rows of the simulation
+// the light is worked out at some of its columns and rows only
 const GC = [0, 1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 19];
 const GR = [0, 1, 3, 5, 7, 9, 11, 13, 14];
 const CU = GC.length;
@@ -96,7 +69,7 @@ const coarse = (list, k) => {
   return i + clamp((k - list[i]) / (list[i + 1] - list[i]), 0, 1);
 };
 
-/** Where the top page of either side lies: at the leaf's stations, and at the simulation's columns. */
+/** Where the top page of either side lies: at the leaf's stations, and at the coarse grid's columns. */
 export class Rest {
   constructor() {
     this.key = '';
@@ -138,7 +111,6 @@ export class LeafMesh {
     this.P = new Float32Array(n * 3);
     this.N = new Float32Array(n * 3);
     this.R = new Float32Array(n); // how far it lies on a stack: 1 on the right one … −1 on the left one
-    this.tmp = new Float32Array(NC * (NV + 1) * 3);
     const uv = new Float32Array(n * 2);
     const lc = new Float32Array(n * 2);
     const lm = new Float32Array(n * 2);
@@ -219,55 +191,14 @@ export class LeafMesh {
   }
 
   /**
-   * Follow a sheet in the air; where it has all but touched down it lies exactly as a page at rest does. overR, overL:
+   * It has been bent (bend.js); where it has all but touched down it lies exactly as a page at rest does. overR, overL:
    * how many leaves lie between it and the stack on either side (so leaves on top of each other keep their order).
    * tops: the stacks' surfaces, which it never dips into.
    */
-  follow(sheet, rest, overR = 0, overL = 0, tops = null) {
-    const { P, N, tmp } = this;
+  bent(rest, H, overR = 0, overL = 0, tops = null) {
     this.mesh.material = this.airMat;
-    const p = sheet.p;
-    for (let j = 0; j <= NV; j++)
-      for (let i = 0; i < NC; i++) {
-        const w = WU[i];
-        const o = (j * NC + i) * 3;
-        let x = 0;
-        let y = 0;
-        let z = 0;
-        for (let k = 0; k < 4; k++) {
-          const f = w[k + 1];
-          if (!f) continue;
-          const a = (j * N1 + w[0] + k) * 3;
-          x += f * p[a];
-          y += f * p[a + 1];
-          z += f * p[a + 2];
-        }
-        tmp[o] = x;
-        tmp[o + 1] = y;
-        tmp[o + 2] = z;
-      }
-    for (let j = 0; j < NR; j++) {
-      const w = WV[j];
-      for (let i = 0; i < NC; i++) {
-        const o = (j * NC + i) * 3;
-        let x = 0;
-        let y = 0;
-        let z = 0;
-        for (let k = 0; k < 4; k++) {
-          const f = w[k + 1];
-          if (!f) continue;
-          const a = ((w[0] + k) * NC + i) * 3;
-          x += f * tmp[a];
-          y += f * tmp[a + 1];
-          z += f * tmp[a + 2];
-        }
-        P[o] = x;
-        P[o + 1] = y;
-        P[o + 2] = z;
-      }
-    }
     this.normals();
-    this.settle(rest, sheet.H, overR, overL, tops);
+    this.settle(rest, H, overR, overL, tops);
     this.moved();
   }
 
@@ -304,7 +235,7 @@ export class LeafMesh {
     this.moved();
   }
 
-  /** Its shape on the simulation's grid, for the light and the shadow. */
+  /** Its shape on the coarse grid, for the light and the shadow. */
   sample(out) {
     const { P, N } = this;
     for (let j = 0; j <= NV; j++) {
@@ -344,7 +275,7 @@ export class LeafMesh {
         else w = Math.abs(R[o + INNER]);
         R[o + i] = sd ? -w : w;
         if (w < 1 && tops) {
-          // the sheet knows only its own few points: between them, a stack's round shoulder can stand proud of it
+          // a stack's round shoulder can stand proud of a leaf passing low over it
           const T = tops[sd];
           const ax = sd ? -P[q] : P[q];
           if (ax > 0 && ax < T.x1) {
@@ -555,9 +486,20 @@ export class LeafLight {
       const nx = o[3];
       const ny = o[4];
       const nz = o[5];
-      const x = o[0] + nx * 0.06;
-      const y = o[1] + ny * 0.06;
-      const zz = o[2] + nz * 0.06;
+      let x = o[0] + nx * 0.06;
+      let y = o[1] + ny * 0.06;
+      let zz = o[2] + nz * 0.06;
+      // (a point on the very edge lies on the opening's outline: look from a little further in)
+      const c = q % CU;
+      const r = (q / CU) | 0;
+      const ci = c === CU - 1 ? CU - 2 : c;
+      const ri = r === 0 ? 1 : r === CV - 1 ? CV - 2 : r;
+      if (ci !== c || ri !== r) {
+        this.point(S, s, ri * CU + ci);
+        x += (o[0] + nx * 0.06 - x) * 0.5;
+        y += (o[1] + ny * 0.06 - y) * 0.5;
+        zz += (o[2] + nz * 0.06 - zz) * 0.5;
+      }
       let ax = 0;
       let ay = 0;
       let az = 0;
@@ -774,12 +716,11 @@ uniform sampler2D tD;
 vec4 pocketTile(float chart, vec2 lc, float tile) {
   return texture2D(tD, vec2((chart * ${CU.toFixed(1)} + clamp(lc.x, 0.0, ${(CU - 1).toFixed(1)}) + 0.5) / ${(CHARTS * CU).toFixed(1)}, (tile * ${CV.toFixed(1)} + clamp(lc.y, 0.0, ${(CV - 1).toFixed(1)}) + 0.5) / ${(CV * TILES).toFixed(1)}));
 }
-// light from the room and the paper opposite (rgb), and how open the pocket is there (a)
-vec4 pocketLight(float chart, vec2 lc) {
-  vec4 d = pocketTile(chart, lc, 0.0);
-  vec4 f = pocketTile(chart, lc, 2.0);
-  d.rgb += f.x * flame0 + f.y * flame1;
-  return d;
+// light from the room and the paper opposite (rgb), and how open the pocket is there (a); off: what of the two flames
+// comes back off the paper opposite
+vec4 pocketLight(float chart, vec2 lc, out vec2 off) {
+  off = pocketTile(chart, lc, 2.0).xy;
+  return pocketTile(chart, lc, 0.0);
 }
 // … for the part of a leaf that lies on its stack: what the leaf over it gives (rgb) and leaves of the room (a)
 vec4 pocketRest(float chart, vec2 lc) {
@@ -956,6 +897,8 @@ uniform vec4 shadeAt; // half size of the map, how far shadows slide per cm furt
 uniform float shadeLevel;
 uniform vec4 shadeP0; // where the two flames stand (w 0: it's out)
 uniform vec4 shadeP1;
+uniform vec3 shadeK; // how much of each light a leaf keeps out (some always finds its way round it)
+uniform float alone; // 1: there is only one leaf in the air
 vec3 shadowAt(vec2 q) {
   vec2 c = abs(q / shadeAt.xy);
   float in1 = (1.0 - smoothstep(0.72, 1.0, c.x)) * (1.0 - smoothstep(0.72, 1.0, c.y)); // (it thins out towards the map's edge)
@@ -967,6 +910,6 @@ vec3 leafShade(vec3 p) {
   vec3 s = shadowAt(p.xy + shadeAt.zw * down);
   if (shadeP0.w > 0.0) s.y = shadowAt(p.xy + (shadeP0.xy - p.xy) * down / max(shadeP0.z - p.z, 2.0)).y;
   if (shadeP1.w > 0.0) s.z = shadowAt(p.xy + (shadeP1.xy - p.xy) * down / max(shadeP1.z - p.z, 2.0)).z;
-  return 1.0 - s;
+  return 1.0 - s * shadeK;
 }
 `;

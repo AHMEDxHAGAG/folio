@@ -10,7 +10,8 @@ import { BookModel, bookDims, makeBookMaterials, restyleBookMaterials, SHELF_SCA
 import { makeSkin, setBindingArt } from './binding.js';
 import { GATES } from './roomlight.js';
 import { PAGE_EDGE } from './bookmats.js';
-import { makeClothCoverCanvas, makeImageCoverCanvas, makeSpineCanvas, stampedTexture } from './textures.js';
+import { coverPicture, printedTexture } from './textures.js';
+import { coverArt, spineArt } from './stamping.js';
 import { makeLabel, makePlank, labelText, PLANK_T } from './shelfdeco.js';
 import { flagsOf, shelfFlagMesh, flagScreenBox, pickBox } from './markers.js';
 
@@ -211,7 +212,7 @@ export class Shelf {
     if (e.model) return;
     const app = this.app;
     const pr = app.paperFor(e.meta);
-    e.tex = { spine: spineTexture(e.meta, e.look, e.d.arc, e.d.Hc, app.maxAniso, e.d.T + 0.35) };
+    e.tex = { spine: spineArt(e.meta, e.look, e.d.arc, e.d.Hc, e.d.T + 0.35, app.maxAniso) };
     e.mats = makeBookMaterials(e.look, e.tex, app.shared, e.d, pr);
     e.model = new BookModel(e.d, e.mats);
     e.model.group.position.copy(e.d.center).multiplyScalar(-1);
@@ -299,6 +300,14 @@ export class Shelf {
     this.group.remove(e.slot);
   }
 
+  /** How far down the screen the tallest book on the shelf reaches up (px): the room there is above it. */
+  headroom() {
+    const tall = this.entries.reduce((h, e) => Math.max(h, e.d.Hc), 0) || 23.3;
+    const { cameraBase, camera, height } = this.app;
+    const z = cameraBase.z - (SHELF_Z + FACE_PULL);
+    return height / 2 - ((BASE_Y + tall * S - cameraBase.y) / (z * Math.tan((camera.fov * Math.PI) / 360))) * (height / 2);
+  }
+
   /** Re-render the generated textures of one book (after title/look edits). */
   refreshEntry(meta) {
     const e = this.all.get(meta.id);
@@ -307,7 +316,7 @@ export class Shelf {
     e.look = meta.look;
     if (!e.model) return; // (built with the new look when it comes near)
     e.tex.spine.dispose();
-    e.tex.spine = spineTexture(meta, meta.look, e.d.arc, e.d.Hc, this.app.maxAniso, e.d.T + 0.35);
+    e.tex.spine = spineArt(meta, meta.look, e.d.arc, e.d.Hc, e.d.T + 0.35, this.app.maxAniso);
     setBindingArt(e.mats.spine, e.tex.spine);
     restyleBookMaterials(e.mats, meta.look, true);
     this.releaseCover(e);
@@ -441,24 +450,23 @@ export class Shelf {
     if (e.coverState !== 'none') return;
     this.buildModel(e);
     e.coverState = 'loading';
-    const finish = (color, mask = null) => {
-      if (e.coverState !== 'loading' || !e.mats) return;
-      e.coverTex = stampedTexture(color, mask, this.app.maxAniso);
+    const finish = (tex) => {
+      if (e.coverState !== 'loading' || !e.mats) return tex.dispose();
+      e.coverTex = tex;
       setBindingArt(e.mats.cover, e.coverTex);
       e.mats.cover.color.set(0xffffff);
       e.coverState = 'ready';
       this.app.invalidate();
     };
-    const boardAspect = e.d.Wc / e.d.Hc;
     // a typeset cover is stamped into the binding; a PDF's own cover is printed on it
-    const typeset = () => finish(makeClothCoverCanvas(e.meta, e.look, boardAspect), makeClothCoverCanvas(e.meta, e.look, boardAspect, true));
+    const typeset = () => finish(coverArt(e.meta, e.look, e.d.Wc, e.d.Hc, this.app.maxAniso));
     if (e.look.coverMode === 'image') {
       store
         .getCover(e.meta.id)
         .then((blob) => (blob ? createImageBitmap(blob) : null))
         .then((img) => {
           if (img) {
-            finish(makeImageCoverCanvas(img, boardAspect));
+            finish(printedTexture(coverPicture(img, e.d.Wc / e.d.Hc), this.app.maxAniso));
             img.close && img.close();
           } else typeset();
         })
@@ -769,7 +777,9 @@ export class Shelf {
         if (e === this.hiddenEntry) continue; // (it's in your hands)
         seen.push(e);
         sum = (sum * 31 + p.x * 7.13 + p.y * 3.77 + p.z * 5.39 + e.yaw * 11.7 + h) % 1e9;
-        if (Math.abs(p.x) < reach) all.push(b);
+        // (the book in front stands a little before the others: no light gets through behind it)
+        const behind = Math.max(0, Math.min(FACE_PULL, p.z - SHELF_Z - t + 0.6)) * Math.abs(c) * Math.abs(c);
+        if (Math.abs(p.x) < reach) all.push(behind > 0.05 ? { ...b, z: p.z - behind / 2, t: t + behind / 2 } : b);
       }
       seen.forEach((e, i) => {
         if (!e.mats) return;
@@ -1020,9 +1030,3 @@ export class Shelf {
     return this.entries.indexOf(e);
   }
 }
-
-/** The spine's lettering, stamped into the binding. */
-function spineTexture(meta, look, arc, Hc, aniso, faceW = arc) {
-  return stampedTexture(makeSpineCanvas(meta, look, arc, Hc, false, faceW), makeSpineCanvas(meta, look, arc, Hc, true, faceW), aniso);
-}
-

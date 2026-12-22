@@ -12,11 +12,11 @@ import { clamp, lerp, smoothstep } from './anim.js';
 // ------------------------------------------------------------------ colour of light
 // Colours for paper (black-body hues, held back the way your eye settles into a warm light).
 const KELVIN = [
-  [1500, [1.0, 0.5, 0.18]],
-  [1900, [1.0, 0.64, 0.33]],
-  [2200, [1.0, 0.7, 0.41]],
-  [2700, [1.0, 0.78, 0.54]],
-  [3200, [1.0, 0.83, 0.65]],
+  [1500, [1.0, 0.42, 0.1]],
+  [1900, [1.0, 0.55, 0.22]],
+  [2200, [1.0, 0.62, 0.31]],
+  [2700, [1.0, 0.72, 0.45]],
+  [3200, [1.0, 0.8, 0.6]],
   [4000, [1.0, 0.89, 0.78]],
   [5000, [1.0, 0.95, 0.9]],
   [5600, [1.0, 0.98, 0.96]],
@@ -201,7 +201,7 @@ export const CANDLE = { full: 10.5, end: 1.6, socket: 2.3, wick: 1.0 };
 export class Candle extends Light {
   constructor(app) {
     super(app, 'candle');
-    Object.assign(this, { startTime: 1.2, endTime: 1.8, outTime: 4.6, foot: 5.6, size: 1.1, night: 0.16, tint: [1.0, 0.72, 0.47], usual: 640, shelfK: 0.52 });
+    Object.assign(this, { startTime: 1.2, endTime: 1.8, outTime: 4.6, foot: 5.6, size: 1.1, night: 0.1, tint: [1.0, 0.95, 1.03], usual: 1000, shelfK: 0.58 });
     this.flame = new Flame(1);
     this.tall = CANDLE.full; // cm of candle left
     this.fire = 0; // the flame's size, 0 … about 1
@@ -241,7 +241,7 @@ export class Candle extends Light {
 export class OilLamp extends Light {
   constructor(app) {
     super(app, 'oil');
-    Object.assign(this, { startTime: 1.6, endTime: 2, outTime: 3.4, foot: 5.2, rise: 13, size: 1.4, night: 0.17, tint: [1.0, 0.76, 0.52], usual: 860, shelfK: 0.6 });
+    Object.assign(this, { startTime: 1.6, endTime: 2, outTime: 3.4, foot: 5.2, rise: 13, size: 1.4, night: 0.11, tint: [0.98, 0.95, 1.06], usual: 1300, shelfK: 0.6 });
     this.flame = new Flame(0.22);
     this.fire = 0;
     this.smoke = -1;
@@ -273,8 +273,8 @@ export class OilLamp extends Light {
 export class DeskLamp extends Light {
   constructor(app) {
     super(app, 'desk');
-    Object.assign(this, { startTime: 0.5, outTime: 0.6, foot: 6, rise: 19.7, size: 5, night: 0.19, tint: [1.0, 0.87, 0.72], usual: 1200, shelfK: 0.8 });
-    this.cone = { dir: new THREE.Vector3(0, -1, 0), out: 0.2, in: 0.62 };
+    Object.assign(this, { startTime: 0.5, outTime: 0.6, foot: 6, rise: 19.7, size: 5, night: 0.1, tint: [0.94, 0.97, 1.08], usual: 2600, shelfK: 0.42 });
+    this.cone = { dir: new THREE.Vector3(0, -1, 0), out: 0.2, in: 0.62, shelf: [0.2, 0.62], table: [0.7, 0.93] }; // (beside the book it hangs higher: its pool ends on the table)
   }
   sole = [6, 0, 0.9, 6];
   shade(rims, reach) {
@@ -295,8 +295,8 @@ export class DeskLamp extends Light {
 export class Fireside extends Light {
   constructor(app) {
     super(app, 'fire');
-    Object.assign(this, { startTime: 3.5, endTime: 7, outTime: 5, far: 115, size: 0.3, night: 0.17, tint: [1.0, 0.7, 0.46], shelfK: 0.72 });
-    this.from = { side: 0.8, up: -0.2, out: 0.56 };
+    Object.assign(this, { startTime: 3.5, endTime: 7, outTime: 5, far: 58, size: 0.34, night: 0.095, tint: [1.0, 0.94, 1.04], shelfK: 0.9 });
+    this.from = { side: 0.8, up: -0.42, out: 0.44 }; // low, from below on the left
     this.shelf = { side: 0.8, up: 0.16, out: 0.62 };
     this.flare = 0;
     this.nextFlare = 8;
@@ -317,7 +317,7 @@ export class Fireside extends Light {
     const flick = 1 + lively * (0.12 * wander(t * 0.33) + 0.085 * wander(t * 1.05 + 11) + 0.045 * wander(t * 2.6 + 23) + 0.02 * wander(t * 5.4 + 37) + this.flare);
     // the lower it burns, the redder
     kelvinColor(lerp(1500, this.s.warmth ?? 1950, clamp(this.level, 0, 1)), this.color);
-    this.power = 1.3 * this.level * flick * (this.s.brightness ?? 1);
+    this.power = 1.5 * this.level * flick * (this.s.brightness ?? 1);
     // the tongues shift about, and the shadows with them
     this.sway = lively * 0.035 * wander(t * 1.3 + 90);
     this.fps = this.settling ? 30 : lively > 0.02 ? 15 : 0;
@@ -341,16 +341,16 @@ export class SunWindow extends Light {
   }
   step(dt) {
     this.level += ((this.isBurning ? 1 : 0) - this.level) * (1 - Math.exp(-dt * 2.4));
-    const el = Math.max(0.12, 1.08 * Math.sin((Math.PI * (this.hour - 6)) / 14)); // how high the sun stands
-    const high = (el / 1.08) ** 2;
-    kelvinColor(lerp(2500, 5600, high), this.color);
+    const el = Math.max(0.46, 1.08 * Math.sin((Math.PI * (this.hour - 6)) / 14)); // how high the sun stands
+    const high = clamp((el - 0.46) / 0.62, 0, 1);
+    this.color.setRGB(1, lerp(0.74, 0.96, Math.pow(high, 0.8)), lerp(0.42, 0.87, Math.pow(high, 0.9)));
     this.from.out = Math.sin(el);
     this.from.side = Math.cos(el) * 0.92;
     this.from.up = Math.cos(el) * 0.38;
-    // square to it, a page gets this much; the sky fills in the rest, cooler at noon
-    this.power = lerp(1.25, 1.1, high) * this.level * this.s.brightness;
-    this.night = lerp(0.74, 0.98, high);
-    this.tint = [lerp(1.0, 0.95, high), lerp(0.97, 0.99, high), lerp(0.97, 1.07, high)];
+    // what a page lying there gets of it; what it leaves in the shade is the sky's, cooler and dimmer
+    this.power = (lerp(0.6, 0.66, high) / this.from.out) * this.level * this.s.brightness;
+    this.night = lerp(0.55, 0.76, high);
+    this.tint = [lerp(1.0, 0.96, high), lerp(0.98, 0.995, high), lerp(1.05, 1.08, high)];
     this.fps = this.settling ? 30 : this.lively > 0.02 ? 15 : 0;
   }
 }
@@ -359,7 +359,7 @@ export class SunWindow extends Light {
 export class RainWindow extends Light {
   constructor(app) {
     super(app, 'rain');
-    Object.assign(this, { startTime: 2.5, outTime: 3, far: 600, size: 0.3, day: true, beam: 'rain', night: 0.82, tint: [0.95, 0.99, 1.06] });
+    Object.assign(this, { startTime: 2.5, outTime: 3, far: 600, size: 0.3, day: true, beam: 'rain', night: 0.64, tint: [0.93, 0.985, 1.08] });
     this.from = { side: 0.72, up: 0.32, out: 0.62 };
     this.nextBolt = 40 + Math.random() * 50;
     this.bolt = -1;
@@ -382,7 +382,7 @@ export class RainWindow extends Light {
       this.flash = b < 0.07 ? 1 : b < 0.16 ? 0.15 : b < 0.24 ? 0.7 : Math.max(0, 0.7 - (b - 0.24) * 3);
       if (b > 0.6) this.bolt = -1;
     }
-    this.power = 0.5 * this.level * this.s.brightness * (1 + 1.6 * this.flash);
+    this.power = 0.78 * this.level * this.s.brightness * (1 + 1.6 * this.flash);
     this.fps = this.settling || this.bolt >= 0 ? 30 : lively > 0.02 ? 15 : 0;
   }
 }

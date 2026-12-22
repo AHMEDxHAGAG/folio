@@ -1,81 +1,65 @@
-// Folio's line icons (20 × 20, drawn in currentColor, like the reader bar's tools). Controls show these instead of
-// words; each keeps its name for VoiceOver (aria-label) and, with a mouse, a tooltip (title). See docs/UI-TEXT.md.
+// The interface's icons: 24 × 24, drawn in currentColor with one round-ended line, at the weight iPad's own symbols have
+// beside text of this size. They stand only where the sign is one everybody knows; anything else is a picture of the
+// thing itself (ui-pictures.js) or a word. Every button keeps its name for VoiceOver, and a mouse's tooltip.
 
-const svg = (d, w = 1.2) =>
-  `<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const svg = (d) =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const dot = (x, y, r = 1.15) => `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor" stroke="none"/>`;
+const BOOK = 'M12 20c-2.3-1.4-5-1.7-8.2-1.2v-8.6c3.2-.5 5.9-.2 8.2 1.2 2.3-1.4 5-1.7 8.2-1.2v8.6C17 18.3 14.3 18.6 12 20zM12 11.4V20';
 
 export const ICON = {
   // the library
-  plus: svg('<path d="M10 4v12M4 10h12"/>'),
-  file: svg('<path d="M5 2.5h6.5l3.5 3.5v11.5H5z"/><path d="M11.5 2.5V6H15"/><path d="M7.5 11h5M10 8.5v5"/>'),
-  folder: svg('<path d="M2.5 5.5V15.5h15V7.5H9.5L8 5.5z"/><path d="M7.5 11.5h5M10 9v5"/>'),
-  stack: svg('<path d="M3.5 4h3v12h-3zM7.5 4h2.5v12H7.5z"/><path d="M11.2 4.6l2.6-.8 3.3 11.6-2.6.8z"/>'),
-  sort: svg('<path d="M4 5h8M4 10h6M4 15h4"/><path d="M15 4v12M12.5 13.5L15 16l2.5-2.5"/>'),
-  list: svg('<path d="M7 5h10M7 10h10M7 15h10"/><circle cx="3.8" cy="5" r=".6"/><circle cx="3.8" cy="10" r=".6"/><circle cx="3.8" cy="15" r=".6"/>'),
-  info: svg('<circle cx="10" cy="10" r="7"/><path d="M10 9v5M10 6.3v.2"/>'),
-  help: svg('<circle cx="10" cy="10" r="7"/><path d="M7.8 7.8a2.3 2.3 0 1 1 3 2.2c-.6.2-.8.6-.8 1.2v.6M10 14.2v.2"/>'),
-  close: svg('<path d="M5 5l10 10M15 5L5 15"/>'),
-  yes: svg('<path d="M4 10.5l4 4 8-9"/>'),
-  no: svg('<path d="M5 5l10 10M15 5L5 15"/>'),
-  bin: svg('<path d="M4 5.5h12M8 5.5V4h4v1.5M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5"/>'),
-  ticks: svg('<path d="M3 5.5l1.5 1.5L7 4.5M3 10.5l1.5 1.5L7 9.5M3 15.5l1.5 1.5L7 14.5M10 6h7M10 11h7M10 16h7"/>'),
-  all: svg('<rect x="3" y="3" width="14" height="14" rx="1.5"/><path d="M6.5 10l2.5 2.5 4.5-5"/>'),
+  index: svg(`<path d="M9.2 6.4h11M9.2 12h11M9.2 17.6h11"/>${dot(4.8, 6.4)}${dot(4.8, 12)}${dot(4.8, 17.6)}`),
+  arrange: svg('<path d="M8 19.2V5M4.2 8.8 8 5l3.8 3.8M16 4.8V19M12.2 15.2 16 19l3.8-3.8"/>'),
+  plus: svg('<path d="M12 4.8v14.4M4.8 12h14.4"/>'),
+  file: svg('<path d="M6.3 3.6h7.4L18 7.9v12.5H6.3zM13.5 3.8V8.2h4.3"/>'),
+  folder: svg('<path d="M3.4 18.8V5.6h6.1l2 2.5h9.1v10.7z"/>'),
+  info: svg(`<circle cx="12" cy="12" r="8.6"/><path d="M12 11.2v5.2"/>${dot(12, 7.9, 1.1)}`),
+  lamp: svg('<path d="M8.7 4h6.6l3.3 7.4H5.4zM12 11.4v8.4M8 19.9h8M15.4 11.6v2.9"/>'),
+  settings: svg('<path d="M9.73 5.38L10.08 3.00L13.92 3.00L14.27 5.38L15.08 5.71L17.01 4.28L19.72 6.99L18.29 8.92L18.62 9.73L21.00 10.08L21.00 13.92L18.62 14.27L18.29 15.08L19.72 17.01L17.01 19.72L15.08 18.29L14.27 18.62L13.92 21.00L10.08 21.00L9.73 18.62L8.92 18.29L6.99 19.72L4.28 17.01L5.71 15.08L5.38 14.27L3.00 13.92L3.00 10.08L5.38 9.73L5.71 8.92L4.28 6.99L6.99 4.28L8.92 5.71z"/><circle cx="12" cy="12" r="3.1"/>'),
+  help: svg(`<circle cx="12" cy="12" r="8.6"/><path d="M9.5 9.6a2.6 2.6 0 1 1 3.8 2.4c-.9.5-1.3 1-1.3 1.8"/>${dot(12, 16.7, 1.05)}`),
+  // to act
+  close: svg('<path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6"/>'),
+  check: svg('<path d="M4.8 12.6l4.7 4.7L19.4 7"/>'),
+  trash: svg('<path d="M4.4 6.8h15.2M9.3 6.6V4.4h5.4v2.2M6.4 7l.9 12.8h9.4L17.6 7M10.2 10.6v5.6M13.8 10.6v5.6"/>'),
+  select: svg('<circle cx="12" cy="12" r="8.6"/><path d="M8.2 12.4l2.6 2.6 5-5.5"/>'),
+  all: svg('<path d="M4 8.6h11.4V20H4zM8.4 8.4V4H20v11.4h-4.4M6.9 14.4l2.1 2.1 3.7-4.1"/>'),
+  share: svg('<path d="M12 14.6V3.4M8.2 7 12 3.2 15.8 7M8.4 10.4H5.8v10h12.4v-10h-2.6"/>'),
+  up: svg('<path d="M12 18.8V5.6M6.2 11.2 12 5.4l5.8 5.8"/>'),
+  down: svg('<path d="M12 5.2v13.2M6.2 12.8l5.8 5.8 5.8-5.8"/>'),
+  reset: svg('<path d="M4.6 4.8v4.9h4.9M5 9.6a7.6 7.6 0 1 1-.5 4.6"/>'),
+  clock: svg('<circle cx="12" cy="12" r="8.6"/><path d="M12 7.2V12l3.2 2"/>'),
   // a book
-  play: svg('<path d="M6.5 4.5v11l9-5.5z"/>'),
-  ribbon: svg('<path d="M6 3h8v14l-4-3.5L6 17z"/>'),
-  book: svg('<path d="M3 4.5c2.5-.8 5-.6 7 .9 2-1.5 4.5-1.7 7-.9v11c-2.5-.8-5-.6-7 .9-2-1.5-4.5-1.7-7-.9z"/><path d="M10 5.4v11"/>'),
-  contents: svg('<path d="M4 4.5h12M6 8.5h10M6 12.5h10M4 16.5h12"/>'),
-  flag: svg('<path d="M6 17V3.5"/><path d="M6 4h8.5l-2 3 2 3H6"/>'),
-  ink: svg('<path d="M4 16.5l1-4L13.8 3.7l3 3L8 15.5z"/><path d="M12 5.5l3 3"/>'),
-  export: svg('<path d="M10 3v10M6.5 6.5L10 3l3.5 3.5"/><path d="M4.5 11v5.5h11V11"/>'),
-  edit: svg('<path d="M4 16l1-3.8L13.2 4l2.8 2.8L7.8 15z"/><path d="M3.5 16.5h13"/>'),
-  shelf: svg('<path d="M2.5 15.5h15"/><path d="M4 15.5V6h2.5v9.5M7.5 15.5V4.5H10v11M11.6 6.4l2.4-.7 2.6 9.1-2.4.7"/>'),
-  paper: svg('<path d="M5 3h7.5L15 5.5V17H5z"/><path d="M7.5 8h5M7.5 10.5h5M7.5 13h3.5"/>'),
-  binding: svg('<path d="M5 3h9.5v14H5a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 5 3z"/><path d="M6.5 3v14"/>'),
-  wear: svg('<path d="M10 17c-3.5 0-5-2.4-5-5.2V7.4a1.2 1.2 0 0 1 2.4 0v3"/><path d="M7.4 9V4.6a1.2 1.2 0 0 1 2.4 0V9M9.8 8.6V4a1.2 1.2 0 0 1 2.4 0v5M12.2 9V5.4a1.2 1.2 0 0 1 2.4 0V12c0 2.8-1.6 5-4.6 5"/>'),
-  storage: svg('<ellipse cx="10" cy="5" rx="6" ry="2.2"/><path d="M4 5v10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5M4 10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2"/>'),
-  keys: svg('<rect x="2.5" y="5.5" width="15" height="9" rx="1.2"/><path d="M5.5 8.5h.1M8.5 8.5h.1M11.5 8.5h.1M14.5 8.5h.1M7 11.5h6"/>'),
-  // go to a page
-  hash: svg('<path d="M8 3.5l-1.5 13M13.5 3.5l-1.5 13M4 7.5h12.5M3.5 12.5H16"/>'),
-  enter: svg('<path d="M15.5 4v6.5H5"/><path d="M8 7.5l-3 3 3 3"/>'),
-  // arranging the shelf
-  group: svg('<rect x="3" y="3.5" width="6" height="5.5" rx=".8"/><rect x="11" y="3.5" width="6" height="5.5" rx=".8"/><rect x="3" y="11" width="6" height="5.5" rx=".8"/><rect x="11" y="11" width="6" height="5.5" rx=".8"/>'),
-  reverse: svg('<path d="M6.5 3.5v13M4 6l2.5-2.5L9 6M13.5 16.5v-13M11 14l2.5 2.5L16 14"/>'),
-  plank: svg('<path d="M2.5 12h15v2.5h-15z"/><path d="M5 12V7.5M8 12V6M11 12V8"/>'),
-  // reading light
-  light: svg('<path d="M10 3c-2.8 2.4-4 4.5-4 6.6a4 4 0 0 0 8 0C14 7.5 12.8 5.4 10 3z"/><path d="M10 10.5c-.9.8-1.3 1.5-1.3 2.2a1.3 1.3 0 0 0 2.6 0c0-.7-.4-1.4-1.3-2.2z"/>'),
-  warm: svg('<path d="M8.5 11.5V4.5a1.5 1.5 0 0 1 3 0v7a3 3 0 1 1-3 0z"/><path d="M10 12.5v-5"/>'),
-  sun: svg('<circle cx="10" cy="10" r="3.2"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/>'),
-  lively: svg('<path d="M2.5 10c1.5-3 3-3 4.5 0s3 3 4.5 0 3-3 4.5 0"/>'),
-  clock: svg('<circle cx="10" cy="10" r="7"/><path d="M10 5.5V10l3 2"/>'),
-  side: svg('<path d="M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3"/>'),
-  left: svg('<path d="M12.5 4.5L7 10l5.5 5.5"/>'),
-  right: svg('<path d="M7.5 4.5L13 10l-5.5 5.5"/>'),
-  timer: svg('<circle cx="10" cy="11" r="6"/><path d="M10 11V7.5M8 2.5h4"/>'),
-  snuff: svg('<path d="M3 6.5h7l2.5 3.5"/><path d="M12.5 10a2.5 2.5 0 1 0 2.5-2.5"/><path d="M6 15.5c1-1.2 1-2.3 0-3.5"/>'),
-  power: svg('<path d="M10 3v7"/><path d="M6.2 5.8a6 6 0 1 0 7.6 0"/>'),
-  // the ink tools
-  colour: svg('<circle cx="10" cy="10" r="6.5"/><circle cx="10" cy="10" r="2.5" fill="currentColor"/>'),
-  lead: svg('<path d="M4 16l1-3.8L13.2 4l2.8 2.8L7.8 15z"/><path d="M4 16l1.6-.4L4.4 14.4z" fill="currentColor"/>'),
-  size: svg('<path d="M3 5h14" stroke-width="1"/><path d="M3 10h14" stroke-width="2"/><path d="M3 15.5h14" stroke-width="3"/>'),
-  pressure: svg('<path d="M10 3v8M7 8l3 3 3-3"/><path d="M3 15c3.5-1.5 10.5-1.5 14 0"/>'),
-  opacity: svg('<path d="M10 3c3 3.6 4.5 6.1 4.5 8.3a4.5 4.5 0 0 1-9 0C5.5 9.1 7 6.6 10 3z"/><path d="M5.6 11.5h8.8" stroke-dasharray="1.2 1.6"/>'),
-  steady: svg('<path d="M2.5 13c2-4 3.5-4 5 0s3 4 5 0"/><path d="M12.5 9.5h5" />'),
-  chisel: svg('<path d="M7 3.5h6v8l-3 5-3-5z"/><path d="M7 11.5h6"/>'),
-  round: svg('<path d="M7 3.5h6v8a3 3 0 0 1-6 0z"/>'),
-  reset: svg('<path d="M4.5 9.5a5.5 5.5 0 1 1 1.6 4.1"/><path d="M4.5 4.5v5h5"/>'),
+  left: svg('<path d="M14.8 4.8 7.6 12l7.2 7.2"/>'),
+  right: svg('<path d="M9.2 4.8l7.2 7.2-7.2 7.2"/>'),
+  flag: svg('<path d="M7 3.8h10v16.4l-5-4.1-5 4.1z"/>'),
+  book: svg('<path d="M6 19V5.6a2 2 0 0 1 2-2h10.4v13.6H7.9A1.9 1.9 0 0 0 6 19zm0 0a1.6 1.6 0 0 0 1.7 1.5h10.7v-3.3"/>'),
+  open: svg(`<path d="M12 18.6c-2.3-1.4-5-1.7-8.2-1.2V6.8c3.2-.5 5.9-.2 8.2 1.2 2.3-1.4 5-1.7 8.2-1.2v10.6c-3.2-.5-5.9-.2-8.2 1.2zM12 8v10.6"/>`),
+  loupe: svg('<circle cx="10.4" cy="10.4" r="6.2"/><path d="M15 15l5.2 5.2"/>'),
+  undo: svg('<path d="M8.4 4.8 4.4 8.9l4 4.1M4.8 8.9h9.4a5.2 5.2 0 0 1 0 10.4h-3.4"/>'),
+  mark: svg('<path d="M4.4 19.6l1.1-4.3L16 4.8l3.2 3.2L8.7 18.5zM13.8 7l3.2 3.2"/>'),
+  // the ends of a slider
+  dim: svg(`<circle cx="12" cy="12" r="3"/>${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => dot(+(12 + 6.4 * Math.cos((i * Math.PI) / 4)).toFixed(2), +(12 + 6.4 * Math.sin((i * Math.PI) / 4)).toFixed(2), 0.85)).join('')}`),
+  bright: svg('<circle cx="12" cy="12" r="4.1"/><path d="M18.90 12.00L21.30 12.00M16.88 16.88L18.58 18.58M12.00 18.90L12.00 21.30M7.12 16.88L5.42 18.58M5.10 12.00L2.70 12.00M7.12 7.12L5.42 5.42M12.00 5.10L12.00 2.70M16.88 7.12L18.58 5.42"/>'),
+  calm: svg('<path d="M4 12h16"/>'),
+  lively: svg('<path d="M3.4 12c1.4-6.4 2.9-6.4 4.3 0s2.9 6.4 4.3 0 2.9-6.4 4.3 0 2.9 6.4 4.3 0"/>'),
+  press: svg('<path d="M2.8 13.4c4.6-5.2 8.4-7.6 18.4-4.6-6.4.6-10.6 7.4-18.4 4.6z" fill="currentColor"/>'),
+  steady: svg('<path d="M3 12c.9-4.4 1.9-4.4 2.8 0s1.9 4.2 2.8 0 1.6-2.6 2.5-1.2c.7 1.1 1.4 1.2 2.5 1.2H21"/>'),
+  lampLeft: svg(`<path d="${BOOK}"/>${dot(5.6, 4.9, 2.1)}`),
+  lampRight: svg(`<path d="${BOOK}"/>${dot(18.4, 4.9, 2.1)}`),
+  chisel: svg('<path d="M6.2 17.5 13.6 6.5h4.2L10.4 17.5z" fill="currentColor"/>'),
+  round: svg('<circle cx="12" cy="12" r="5" fill="currentColor"/>'),
 };
 
-/** Put an icon on a control in place of its words; its name goes to VoiceOver and the mouse's tooltip. */
-export function iconize(el, name, label, { tip = true, keep = '' } = {}) {
-  if (!el) return;
-  el.innerHTML = ICON[name] + keep;
-  el.setAttribute('aria-label', label);
-  if (tip) el.title = label;
-  el.classList.add('iconized');
+/** A button (or other element) shows an icon and keeps its name: for VoiceOver, and as a mouse's tooltip. */
+export function setIcon(el, icon, name = null) {
+  if (!el) return el;
+  el.innerHTML = ICON[icon];
+  if (name) nameIt(el, name);
+  return el;
 }
 
-/** A label: just its icon, named for VoiceOver. */
-export function iconLabel(name, label) {
-  return `<span class="ilabel" role="img" aria-label="${label}" title="${label}">${ICON[name]}</span>`;
+export function nameIt(el, name) {
+  el.setAttribute('aria-label', name);
+  el.title = name;
 }

@@ -5,8 +5,10 @@
 import * as THREE from 'three';
 import { makeSkin } from './binding.js';
 
-export const FLAG = { W: 1.05, H: 1.5, STUCK: 0.62, T: 0.035, LIFT: 0.55 };
-export const BOOKMARK_TONE = '#cf4a2d';
+// a strip of coloured paper: how wide, how far it sticks out and is stuck down, how far a tap raises it (cm)
+export const FLAG = { W: 0.95, H: 1.5, STUCK: 0.5, LIFT: 0.55 };
+// one red, but no two strips of paper beside each other catch the light alike
+const TONES = ['#d3252e', '#bd1d27', '#e03a36'];
 const PHI = 0.6180339887;
 
 // ------------------------------------------------------------------ which flags a book has
@@ -21,16 +23,52 @@ export function flagsOf(meta) {
   for (const s of meta.bookmarks || []) {
     if (!(s >= 0 && s <= leaves)) continue;
     const k = s < leaves ? s : leaves - 1;
-    out.push({ key: 'b' + s, kind: 'bookmark', k, page: Math.max(1, Math.min(pages, 2 * s)), spread: s, tone: BOOKMARK_TONE, front: s < leaves, u: slot(k, 0.5) });
+    out.push({ key: 'b' + s, kind: 'bookmark', k, page: Math.max(1, Math.min(pages, 2 * s)), spread: s, tone: TONES[0], front: s < leaves, u: slot(k, 0.5) });
   }
+  [...out].sort((a, b) => a.u - b.u).forEach((f, i) => (f.tone = TONES[i % TONES.length]));
   return out.sort((a, b) => a.k - b.k);
 }
 
 // ------------------------------------------------------------------ flag meshes
-const FLAG_GEO = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+/** The strip, in centimetres: flat where it is stuck, then curling a little toward whoever reads; its corners rounded. */
+const FLAG_GEO = (() => {
+  const { W, H, STUCK } = FLAG;
+  const R = 0.15;
+  const COLS = 4;
+  const ys = [-STUCK, 0, 0.3, 0.6, 0.9, 1.15];
+  for (let i = 0; i <= 5; i++) ys.push(H - R + R * Math.sin((i / 5) * (Math.PI / 2)));
+  const curl = (y) => 0.13 * Math.pow(Math.max(0, y) / H, 2.2);
+  const pos = [];
+  const nor = [];
+  const idx = [];
+  ys.forEach((y, j) => {
+    const over = Math.max(0, y - (H - R));
+    const half = W / 2 - R + Math.sqrt(Math.max(0, R * R - over * over));
+    const slope = (curl(y + 0.01) - curl(y - 0.01)) / 0.02;
+    const l = Math.hypot(1, slope);
+    for (let i = 0; i <= COLS; i++) {
+      const u = (i / COLS) * 2 - 1;
+      pos.push(u * half, y, curl(y) + 0.02 * u * u * Math.min(1, Math.max(0, y)));
+      nor.push(-0.05 * u, -slope / l, 1 / l);
+      if (i && j) {
+        const a = j * (COLS + 1) + i;
+        idx.push(a - COLS - 2, a - COLS - 1, a, a - COLS - 2, a, a - 1);
+      }
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
+})();
 const matCache = new Map();
 function flagMaterial(tone) {
-  if (!matCache.has(tone)) matCache.set(tone, makeSkin({ color: tone, rough: 0.7, byThePage: true }));
+  if (!matCache.has(tone)) {
+    const m = makeSkin({ color: tone, rough: 0.6, byThePage: true });
+    m.side = THREE.DoubleSide;
+    matCache.set(tone, m);
+  }
   return matCache.get(tone);
 }
 
@@ -46,17 +84,13 @@ export function makeFlagMesh(flag) {
 /**
  * Place a flag: P on the page's head edge; T across the page (away from the gutter), U out of the head, N = T×U
  * (all unit vectors in the parent's frame); `side` +1 when it is stuck on the page N faces, −1 on the other.
- * It sticks STUCK down onto the page and H out. (N is never flipped: a mirrored box shows its inside.)
  */
 export function flagMatrix(out, P, T, U, N, lift = 0, side = 1) {
-  const { W, H, STUCK, T: th } = FLAG;
-  const L = STUCK + H;
-  const off = (th / 2 + 0.006) * side;
-  const b = STUCK - lift;
+  const off = 0.014 * side;
   out.set(
-    T.x * W, U.x * L, N.x * th, P.x - U.x * b + N.x * off,
-    T.y * W, U.y * L, N.y * th, P.y - U.y * b + N.y * off,
-    T.z * W, U.z * L, N.z * th, P.z - U.z * b + N.z * off,
+    T.x, U.x, N.x * side, P.x + U.x * lift + N.x * off,
+    T.y, U.y, N.y * side, P.y + U.y * lift + N.y * off,
+    T.z, U.z, N.z * side, P.z + U.z * lift + N.z * off,
     0, 0, 0, 1,
   );
   return out;
@@ -68,13 +102,12 @@ const _c = new THREE.Vector3();
  * far above the page's edge it starts counting (a shut book's boards stand a little higher than its pages).
  */
 export function flagScreenBox(matrixWorld, camera, W, H, above = 0) {
-  const y0 = (FLAG.STUCK + above) / (FLAG.STUCK + FLAG.H);
   let l = Infinity;
   let r = -Infinity;
   let t = Infinity;
   let b = -Infinity;
   let z = 0;
-  for (const [x, y] of [[-0.5, y0], [0.5, y0], [-0.5, 1], [0.5, 1]]) {
+  for (const [x, y] of [[-FLAG.W / 2, above], [FLAG.W / 2, above], [-FLAG.W / 2, FLAG.H], [FLAG.W / 2, FLAG.H]]) {
     _c.set(x, y, 0).applyMatrix4(matrixWorld).project(camera);
     const sx = (_c.x * 0.5 + 0.5) * W;
     const sy = (-_c.y * 0.5 + 0.5) * H;
@@ -158,4 +191,5 @@ export function shelfFlagMesh(d, flags, lifted = null) {
   const mesh = new THREE.Mesh(g, SHELF_FLAG_MAT);
   return { mesh, items };
 }
-const SHELF_FLAG_MAT = makeSkin({ tinted: true, rough: 0.7 });
+const SHELF_FLAG_MAT = makeSkin({ tinted: true, rough: 0.6 });
+SHELF_FLAG_MAT.side = THREE.DoubleSide;

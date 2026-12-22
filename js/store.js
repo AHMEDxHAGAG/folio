@@ -7,6 +7,8 @@
 //   covers { id, blob }                 — JPEG of page 1, rendered once at import
 //   marks  { key:"<id>|<page>", bookId, page, strokes[] }
 
+import { drop } from './pagestore.js';
+
 const DB_NAME = 'folio-library';
 const DB_VERSION = 1;
 let dbp = null;
@@ -99,6 +101,7 @@ export function getCover(id) {
 }
 
 export async function deleteBook(id) {
+  drop(id);
   const keys = await tx(['marks'], 'readonly', (t) =>
     reqP(t.objectStore('marks').index('bookId').getAllKeys(IDBKeyRange.only(id))),
   );

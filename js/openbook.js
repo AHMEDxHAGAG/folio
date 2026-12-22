@@ -403,6 +403,7 @@ export class OpenBook {
     const { domeK, keyK } = lightUniforms;
     this.pockets.domeK = domeK.value.toArray();
     this.pockets.keyK = keyK.value.y;
+    lightUniforms.alone.value = sheets.length > 1 ? 0 : 1;
     this.pockets.update(sheets, this.shape, this.tops, this.glow);
     this.shade.render(renderer, sheets, this.rest, this.level);
   }
@@ -703,6 +704,7 @@ export class OpenBook {
         N[q * 3 + 2] = 1;
         q++;
       }
+    this.mats.table.uniforms.lies.value.set(-wl, wr, hc, 0.6 * this.d.tp);
     this.table.moved();
   }
 

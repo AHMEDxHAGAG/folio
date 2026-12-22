@@ -43,14 +43,13 @@ export const INKS = {
  * Pencil leads. Graphite lies on the peaks of the paper's tooth and leaves the valleys white, so a pencil line
  * is grainy and its grey is mostly how much of the tooth it covers (cov, at an everyday pressure); where it lies
  * the graphite itself is dark. Harder leads (more clay) are paler, finer and cover less; softer ones darker and
- * broader. Measured against a printed page: 2H about L* 85, HB about 73, 2B about 66, 4B about 56. soft: how
- * gradually a pixel fills as the cover rises (hard leads skip more of the valleys: grainier).
+ * broader. Measured against a printed page: 2H about L* 85, HB about 73, 2B about 66, 4B about 56.
  */
 export const PENCIL_GRADES = [
-  { id: '2H', rgb: [76, 78, 84], a: 0.86, w: 1.6, cov: 0.58, soft: 0.5, name: '2H, hard and pale' },
-  { id: 'HB', rgb: [48, 48, 52], a: 0.92, w: 1.9, cov: 0.74, soft: 0.62, name: 'HB' },
-  { id: '2B', rgb: [40, 40, 43], a: 0.94, w: 2.3, cov: 0.82, soft: 0.72, name: '2B' },
-  { id: '4B', rgb: [30, 30, 33], a: 0.96, w: 2.8, cov: 0.9, soft: 0.82, name: '4B, soft and dark' },
+  { id: '2H', rgb: [76, 78, 84], a: 0.86, w: 1.6, cov: 0.58, name: '2H, hard and pale' },
+  { id: 'HB', rgb: [48, 48, 52], a: 0.92, w: 1.9, cov: 0.74, name: 'HB' },
+  { id: '2B', rgb: [40, 40, 43], a: 0.94, w: 2.3, cov: 0.82, name: '2B' },
+  { id: '4B', rgb: [30, 30, 33], a: 0.96, w: 2.8, cov: 0.9, name: '4B, soft and dark' },
 ];
 // graphite takes its grey from the lead; the editor's red and blue pencils are waxier and a touch lighter
 export const PENCIL_COLORS = [
@@ -191,14 +190,19 @@ export function makeStroke(tool, settings = inkSettings) {
 }
 
 // ------------------------------------------------------------------ overlay layers
-const OVERLAY_W = 1024;
+// A page's marks are drawn into a picture of it, about as fine as the page is on the screen, finer when zoomed in; the
+// page's own material then lets its paper take them (bookmats.js, `written`): graphite catches on the fibres that stand up
+// and ink creeps along them.
+const WIDE = 1280;
+const FINE = 2048;
 
 export class InkLayer {
   constructor(bookId, pageAspect, onTexture, onDirty = null) {
     this.bookId = bookId;
     this.aspect = pageAspect; // width / height of the page box
     this.marks = new Map(); // page → strokes[]
-    this.layers = new Map(); // page → { canvas, ctx, base, bctx, tex, dirty, baseDirty }
+    this.layers = new Map(); // page → { canvas, ctx, base, bctx, tex, dirty, baseDirty }; base: the marks without the one being written
+    this.fine = new Set(); // the pages drawn finer
     this.undoStack = [];
     this.live = null; // { page, stroke, kind, sens, k, su, sv, sp, ru, rv, rp }
     this.saveTimers = new Map();
@@ -234,35 +238,65 @@ export class InkLayer {
     }
     let l = this.layers.get(page);
     if (!l) {
-      const mk = () => {
-        const c = document.createElement('canvas');
-        c.width = OVERLAY_W;
-        c.height = Math.round(OVERLAY_W / this.aspect);
-        return c;
-      };
-      const canvas = mk();
-      const base = mk();
+      const canvas = document.createElement('canvas');
+      canvas.width = this.fine.has(page) ? FINE : WIDE;
+      canvas.height = Math.round(canvas.width / this.aspect);
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 8;
-      // read back in small pieces while writing (see flush): keep these canvases where reading back is cheap
-      l = { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }), base, bctx: base.getContext('2d'), tex, dirty: true, baseDirty: true, full: true, rect: null };
+      // read back in small pieces while writing (see flush): keep it where reading back is cheap
+      l = { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }), base: null, bctx: null, tex, dirty: true, baseDirty: true, full: true, rect: null };
       this.layers.set(page, l);
       this.onDirty && this.onDirty(page);
     }
     return l.tex;
   }
 
+  /** Zoomed in on some pages: draw their marks finer, and the others' as before. */
+  sharpen(pages) {
+    this.fine = new Set(pages);
+    for (const [page, l] of this.layers) {
+      const w = this.fine.has(page) ? FINE : WIDE;
+      if (l.canvas.width === w || (this.live && this.live.page === page)) continue;
+      l.canvas.width = w;
+      l.canvas.height = Math.round(w / this.aspect);
+      this.dropBase(l);
+      l.tex.dispose(); // (its size on the graphics chip changes)
+      l.dirty = l.full = l.baseDirty = true;
+      this.onDirty && this.onDirty(page);
+    }
+  }
+
+  /** The committed marks on their own, kept while someone writes on the page. */
+  keepBase(l) {
+    if (l.base) return;
+    l.base = document.createElement('canvas');
+    l.base.width = l.canvas.width;
+    l.base.height = l.canvas.height;
+    l.bctx = l.base.getContext('2d');
+    l.baseDirty = true;
+  }
+
+  dropBase(l) {
+    if (l.base) l.base.width = l.base.height = 1;
+    l.base = null;
+    l.bctx = null;
+  }
+
   /**
-   * Let go of the layers of pages not in `keep` (a page with marks holds two page-sized canvases and a texture,
-   * ≈ 13 MB: over a long sitting they added up). The marks stay; a page shown again gets its layer back.
+   * Let go of the layers of pages not in `keep` (a page with marks holds a page-sized canvas and a texture, ≈ 22 MB: over
+   * a long sitting they added up). The marks stay; a page shown again gets its layer back.
    */
   evict(keep) {
     for (const [page, l] of this.layers) {
-      if (keep.has(page) || (this.live && this.live.page === page)) continue;
+      if (this.live && this.live.page === page) continue;
+      if (keep.has(page)) {
+        if (l.base && !this.writing(page)) this.dropBase(l);
+        continue;
+      }
       l.tex.dispose();
       l.canvas.width = l.canvas.height = 1;
-      l.base.width = l.base.height = 1;
+      this.dropBase(l);
       this.layers.delete(page);
     }
   }
@@ -297,6 +331,7 @@ export class InkLayer {
   /** Redraw one rectangle of a page's layer: the committed marks under it, and the stroke being written. */
   redrawRect(page, l, r) {
     const { ctx, canvas, base } = l;
+    if (!base) return this.redraw(page);
     ctx.save();
     ctx.beginPath();
     ctx.rect(r.x, r.y, r.w, r.h);
@@ -364,17 +399,24 @@ export class InkLayer {
   redraw(page) {
     const l = this.layers.get(page);
     if (!l) return;
-    const { ctx, canvas, base, bctx } = l;
+    const { ctx, canvas } = l;
     const W = canvas.width;
     const H = canvas.height;
-    if (l.baseDirty) {
-      bctx.clearRect(0, 0, W, H);
-      for (const s of this.marks.get(page) || []) drawStroke(bctx, s, W, H);
-      l.baseDirty = false;
+    const live = this.live && this.live.page === page;
+    if (live) this.keepBase(l);
+    if (l.base) {
+      if (l.baseDirty) {
+        l.bctx.clearRect(0, 0, W, H);
+        for (const s of this.marks.get(page) || []) drawStroke(l.bctx, s, W, H);
+      }
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(l.base, 0, 0);
+    } else {
+      ctx.clearRect(0, 0, W, H);
+      for (const s of this.marks.get(page) || []) drawStroke(ctx, s, W, H);
     }
-    ctx.clearRect(0, 0, W, H);
-    ctx.drawImage(base, 0, 0);
-    if (this.live && this.live.page === page) drawStroke(ctx, this.liveForDrawing(), W, H);
+    l.baseDirty = false;
+    if (live) drawStroke(ctx, this.liveForDrawing(), W, H);
     l.dirty = false;
     l.tex.needsUpdate = true;
   }
@@ -395,6 +437,11 @@ export class InkLayer {
   }
 
   // -------------------------------------------------------------- drawing
+  /** Is someone writing on this page (or was, until a moment ago)? */
+  writing(page) {
+    return !!this.last && this.last.page === page && performance.now() - this.last.at < 20000;
+  }
+
   /** p: pen pressure 0…1, or null for fingers and mice (even weight); tilt: the Pencil's altitude (radians) or null. */
   begin(page, tool, u, v, p = null, tilt = null) {
     const stroke = makeStroke(tool);
@@ -414,8 +461,17 @@ export class InkLayer {
       rp: p,
       st: tilt,
     };
+    this.last = { page, at: performance.now() };
+    const l = this.layers.get(page);
+    if (l && !l.base) {
+      this.keepBase(l);
+      if (!l.dirty) {
+        l.bctx.drawImage(l.canvas, 0, 0); // (what is there already is the marks so far)
+        l.baseDirty = false;
+      }
+    }
     this.push(u, v, p, tilt);
-    if (!this.layers.get(page)) this.invalidate(page, false); // a page's first ink: the reader gives it a texture
+    if (!l) this.invalidate(page, false); // a page's first ink: the reader gives it a texture
   }
 
   push(u, v, p, tilt = null) {
@@ -480,7 +536,8 @@ export class InkLayer {
     // a new mark goes on top of the others: draw just it onto the cached layer (rebuilding every mark on the page
     // at each stroke grows slow with a well-pencilled page); undo and the eraser still rebuild
     const l = this.layers.get(page);
-    if (l && !l.baseDirty) {
+    this.last = { page, at: performance.now() };
+    if (l && l.base && !l.baseDirty) {
       drawStroke(l.bctx, stroke, l.base.width, l.base.height);
       l.dirty = true;
       l.full = true;
@@ -786,89 +843,17 @@ export function drawStroke(ctx, s, W, H, clip = null) {
 }
 
 // ------------------------------------------------------------------ graphite
-// A pencil line is graphite caught on the peaks of the paper's tooth. One pixel of an ink layer is about 0.15 mm
-// of page, a few peaks wide, so each pixel holds *some* graphite: how much is the stroke's cover there (pressure,
-// grade, tilt) against how high the tooth stands at that pixel. The tooth is one seamless field, ranked so that a
-// cover c leaves on average a fraction c of the paper covered; a soft threshold turns rank and cover into the
-// pixel's graphite (a hard lead skips more of the valleys, so its threshold is sharper and its line grainier).
-// The grain belongs to the page, so lines drawn over the same spot catch on the same peaks, as on paper.
-// Drawing: the stroke's cover is painted into a scratch canvas piece by piece, keeping the larger value where
-// pieces overlap (so a stroke never doubles up on itself), with a rough fringe (wider, sparser) to fray the edges;
-// then each pixel is turned into graphite and the result laid down once at the lead's alpha.
-const TOOTH_N = 256;
+// A pencil line is laid down as its cover: how much of the paper the lead touches, by pressure, grade and tilt, with a
+// sparser fringe where its edge only meets the highest fibres. Which fibres those are is the page's business. The cover is
+// painted into a scratch canvas piece by piece, keeping the larger value where pieces overlap (so a stroke never doubles up
+// on itself), then laid down once at the lead's alpha.
 const COVER_STEPS = 48;
-const EVEN = 0.3;
 const FRAY = [
-  { r: 1.4, d: 0.34 }, // the fringe: the lead's edge only touches the highest peaks
+  { r: 1.4, d: 0.34 },
   { r: 1, d: 1 },
 ];
-let toothRank = null;
 let scratch = null;
 let sctx = null;
-
-function toothField() {
-  if (toothRank) return toothRank;
-  const N = TOOTH_N;
-  const NN = N * N;
-  let seed = 0x9e3779b9;
-  const rnd = () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  const noise = () => {
-    const a = new Float32Array(NN);
-    for (let i = 0; i < NN; i++) a[i] = rnd();
-    return a;
-  };
-  // wrapping box blur, so the tile repeats without seams
-  const blur = (a, r) => {
-    const t = new Float32Array(NN);
-    for (let y = 0; y < N; y++)
-      for (let x = 0; x < N; x++) {
-        let sum = 0;
-        for (let k = -r; k <= r; k++) sum += a[y * N + ((x + k + N) % N)];
-        t[y * N + x] = sum / (2 * r + 1);
-      }
-    const o = new Float32Array(NN);
-    for (let y = 0; y < N; y++)
-      for (let x = 0; x < N; x++) {
-        let sum = 0;
-        for (let k = -r; k <= r; k++) sum += t[((y + k + N) % N) * N + x];
-        o[y * N + x] = sum / (2 * r + 1);
-      }
-    return o;
-  };
-  const unit = (a) => {
-    let m = 0;
-    let v = 0;
-    for (const x of a) m += x;
-    m /= NN;
-    for (const x of a) v += (x - m) * (x - m);
-    const sd = Math.sqrt(v / NN) || 1;
-    for (let i = 0; i < NN; i++) a[i] = (a[i] - m) / sd;
-    return a;
-  };
-  // peaks finer than a pixel and about one, the clumps fibres make, and a little of the sheet's formation; no
-  // direction (lines run every way, and a grain along them breaks them into dashes)
-  const white = unit(noise());
-  const fine = unit(blur(noise(), 1));
-  const clump = unit(blur(blur(noise(), 2), 2));
-  const cloud = unit(blur(blur(noise(), 9), 9));
-  const f = new Float32Array(NN);
-  for (let i = 0; i < NN; i++) f[i] = 0.32 * white[i] + 0.65 * fine[i] + 0.14 * clump[i] + 0.08 * cloud[i];
-  const order = Array.from({ length: NN }, (_, i) => i).sort((a, b) => f[a] - f[b]);
-  toothRank = new Float32Array(NN);
-  for (let k = 0; k < NN; k++) toothRank[order[k]] = k / (NN - 1);
-  return toothRank;
-}
-
-/** Make the tooth ahead of the first stroke (picked up: the pencil), so that stroke doesn't wait for it. */
-export function warmGraphite() {
-  toothField();
-  scratchFor(1, 1);
-}
 
 function scratchFor(w, h) {
   if (!scratch) {
@@ -949,35 +934,15 @@ function drawGraphite(ctx, s, look, W, H, clip) {
   }
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalCompositeOperation = 'source-over';
-  // 2. cover × tooth → graphite, pixel by pixel
+  // 2. the cover becomes the lead's alpha
   const img = g.getImageData(0, 0, bw, bh);
   const px = img.data;
-  const rank = toothField();
-  const N = TOOTH_N;
-  const inv = OVERLAY_W / W; // the tooth is the page's: the same size however large the page is drawn
-  const grade = PENCIL_GRADES.find((q) => q.id === s.g) || PENCIL_GRADES[1];
-  const soft = grade.soft;
   const [cr, cg, cb] = look.rgb;
-  for (let y = 0; y < bh; y++) {
-    const row = ((Math.floor((y + y0) * inv) % N) + N) % N * N;
-    for (let x = 0; x < bw; x++) {
-      const i = 4 * (y * bw + x);
-      const d = px[i] / 255;
-      if (d === 0) {
-        px[i + 3] = 0;
-        continue;
-      }
-      const t = rank[row + (Math.floor((x + x0) * inv) % N)];
-      let a = (t - 1 + d) / soft + 0.5;
-      a = a < 0 ? 0 : a > 1 ? 1 : a;
-      // a pixel spans a few peaks: part of it is simply the cover, the rest the grain (a thin line thins, not breaks)
-      a = EVEN * d + (1 - EVEN) * a;
-      if (d < 0.12) a *= d / 0.12; // a vanishing cover (an antialiased edge) stays vanishing
-      px[i] = cr;
-      px[i + 1] = cg;
-      px[i + 2] = cb;
-      px[i + 3] = Math.round(a * 255);
-    }
+  for (let i = 0; i < px.length; i += 4) {
+    px[i + 3] = px[i];
+    px[i] = cr;
+    px[i + 1] = cg;
+    px[i + 2] = cb;
   }
   g.putImageData(img, 0, 0);
   ctx.save();

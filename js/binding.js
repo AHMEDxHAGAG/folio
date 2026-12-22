@@ -173,7 +173,10 @@ void main() {
 #endif
   // gold or copper foil is metal, any other colour a pigment
   float metal = stamp * smoothstep(0.18, 0.32, base.r) * step(base.g * 1.2, base.r) * step(base.b * 1.5, base.g);
-  vec2 slope = (s.rg * 2.0 - 1.0) * ${SLOPE.toFixed(1)} * feel.x * (1.0 - 0.8 * stamp);
+  // (it lies over the threads and shows them, and misses the deepest gaps between them)
+  float miss = metal * smoothstep(0.34, 0.14, s.a);
+  metal *= 1.0 - 0.7 * miss;
+  vec2 slope = (s.rg * 2.0 - 1.0) * ${SLOPE.toFixed(1)} * feel.x * (1.0 - mix(0.8, 0.42, metal) * stamp);
 #ifdef STAMPED
   // the edge of an impression, no finer than what a pixel shows
   vec2 e = max(artPx, fwidth(vUv));
@@ -192,7 +195,7 @@ void main() {
   float k = max(dot(T, T), dot(B, B));
   vec3 n = k > 0.0 ? normalize(N - (T * slope.x + B * slope.y) * inversesqrt(k)) : N;
 
-  base *= 1.0 + (s.b - 0.5) * 2.0 * feel.y * (1.0 - 0.8 * stamp);
+  base *= (1.0 + (s.b - 0.5) * 2.0 * feel.y * (1.0 - 0.8 * stamp)) * (1.0 - 0.45 * miss);
   // rubbed paler along the edges, where the grain stands proud
   vec2 rim = min(cm, face - cm);
   float worn = more.y * (1.0 - smoothstep(0.0, 0.22, min(rim.x, rim.y))) * smoothstep(0.45, 0.85, s.a) * (1.0 - stamp);
@@ -217,8 +220,9 @@ void main() {
     float px = 0.8 / float(textureSize(tShare, 0).y);
     for (int i = 0; i < 3; i++) if (abs(at.y - lips[i].x) < px) at.y = lips[i].x + px; // (the board's front edge is crisp)
     vec4 lay = texture2D(tShare, at);
-    vec3 on = levels * lay.r + flameC[0] * (lay.g / 400.0);
-    if (flameC[1].x + flameC[1].z > 0.0) on += flameC[1] * (lay.b / 400.0) * lampWay(vP);
+    vec3 l0 = flameC[0] * (lay.g / 400.0);
+    vec3 l1 = flameC[1].x + flameC[1].z > 0.0 ? flameC[1] * (lay.b / 400.0) * lampWay(vP) : vec3(0.0);
+    vec3 on = levels * lay.r + (beamOn > 0.5 ? folioLamp(l0) + l1 : folioLamp(l0 + l1));
     float up = smoothstep(0.1, 0.9, N.y);
     glint *= mix(1.0, min(1.0, (on.r + 1e-3) / (E.r + 1e-3)), up);
     E = mix(E, on, up);
@@ -239,7 +243,7 @@ void main() {
 #endif
   vec2 f = brdf(0.04, rough, nv);
   c += (mirror * (0.04 * f.x + f.y) + 0.04 * glint) * mix(feel.w, 0.45, stamp) * (1.0 - shine);
-  if (shine > 0.0) c = mix(c, base * (0.4 * E + 0.95 * mirror + 0.8 * glint), shine);
+  if (shine > 0.0) c = mix(c, base * (0.58 * E + 0.8 * mirror + 1.2 * glint), shine);
   gl_FragColor = vec4(folioOut(c), opacity);
 }`;
 

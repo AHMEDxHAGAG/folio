@@ -14,7 +14,7 @@ import { clamp } from './anim.js';
 import { bindingKind, makeSkin, setBindingArt, setBindingKind } from './binding.js';
 import { PAGE_EDGE } from './bookmats.js';
 import { makeGates } from './roomlight.js';
-import { makeHeadbandTexture } from './textures.js';
+import { bandPicture } from './textures.js';
 
 export const SHELF_SCALE = 0.8;
 
@@ -571,7 +571,7 @@ export function makeBookMaterials(look, tex, shared, d, paper) {
 /** A headband's two silks: ivory, and the binding's colour deepened nearly to black. */
 function headbandTexture(cloth) {
   const deep = cloth.clone().multiplyScalar(0.22);
-  return makeHeadbandTexture('#ebe3cd', '#' + deep.getHexString());
+  return bandPicture('#ebe3cd', '#' + deep.getHexString());
 }
 
 /** The page block's edges in a paper (paper.resolvePaper): toned with age, soiled with use, or gilt. */

@@ -2,23 +2,24 @@
 //
 // The block is cut out of the book's own shape (block.js): lying on the stack it leaves, its leaves are that stack's
 // top layers; when it's down, they are the other stack's. In between, every leaf's bend goes over from the one to the
-// other, station by station, the free edge ahead of the spine while a hand lifts it and behind once it falls. So its
-// thickness is always exactly the leaves it holds, it opens at the spine as a real one does, and nothing jumps as it
-// leaves or lands. A thick block bends less than a thin one.
+// other, and all of them bend and curl together as a turning leaf does (bend.js), the less the thicker the block. Its
+// leaves slide past each other as they must to stay as far apart as they are thick: so it is always exactly the leaves
+// it holds, it opens at the spine as a real one does, and nothing jumps as it leaves or lands.
 
 import { NARC, STATIONS, layer, layerOf } from './block.js';
-import { NU, NV, UCOL } from './sheet.js';
-import { LV, NR } from './airleaf.js';
+import { LV, NN, NR } from './airleaf.js';
 import { clearLight } from './lightfield.js';
 import { Piece } from './openbook.js';
-import { clamp, lerp, smoothstep } from './anim.js';
+import { clamp, easeInOutSine, lerp, smoothstep } from './anim.js';
 
 const NC = NARC + 1;
 const Q = 6; // layers drawn through its thickness
 const FORE = 12;
 
+const FOLD = { angle: -0.25, at: 0.6, span: 32.4, power: 0.86, swap: 0.16 }; // the line it curls about, as a leaf's (bend.js)
+
 /** How long a jump over n leaves takes (s). */
-export const jumpTime = (n) => Math.min(1.15, 0.78 + 0.05 * Math.log2(Math.max(1, n)));
+export const jumpTime = (n) => Math.min(1.1, 0.7 + 0.045 * Math.log2(Math.max(1, n)));
 
 export class Jump {
   /** `edge`: the page edges' material. */
@@ -33,19 +34,18 @@ export class Jump {
     this.rd = Array.from({ length: Q + 1 }, layer);
     this.X = new Float32Array((Q + 1) * NC * 3); // the curves at the tail, the middle and the head
     this.Z = new Float32Array((Q + 1) * NC * 3);
-    this.O = new Float32Array(NC * 3); // how far over each station is
-    // its two faces as sheets, for the light and the shadow
-    const NN = (NU + 1) * (NV + 1);
+    // its two faces, for the light and the shadow
     this.faces = [0, 1].map(() => ({ p: new Float64Array(NN * 3), n: new Float64Array(NN * 3), H: 0, W: 0, shade: 1 }));
   }
 
-  /** From shape a to shape b (the leaves between them, T thick, n of them, crossing in direction dir). */
-  start(a, b, dir, T, n) {
+  /** From shape a to shape b (the leaves between them, T thick, n of them, crossing in direction dir). flex: how supple. */
+  start(a, b, dir, T, n, flex = 1) {
     this.a = a;
     this.b = b;
     this.dir = dir;
     this.T = T;
     this.n = n;
+    this.flex = flex;
     const from = dir > 0 ? 0 : 1;
     const to = 1 - from;
     const ha = from ? a.hL : a.hR;
@@ -75,49 +75,48 @@ export class Jump {
     this.edges.mesh.visible = false;
   }
 
-  /** How far over it is at time t (0…1 of the whole). */
-  pose(t) {
-    const { src, dst, rs, rd, X, Z } = this;
-    const Wp = this.a.d.Wp;
-    this.t = t;
-    // lifted by a hand, then let fall: slow off the stack, quickest past upright, and down with a little speed left
-    const over = (v) => {
-      const u = clamp(v, 0, 1);
-      return Math.pow(u, 2.2) * (2.7 - 1.7 * u);
-    };
-    const stiff = 1 / (1 + this.n / 30);
-    const lead = 0.13 * stiff * Math.sin(2 * Math.PI * Math.min(1, t * 1.04)); // the free edge: ahead, then behind
-    this.e = over(t);
+  /** Where it is, `tau` (0…1) of its time gone by. */
+  pose(tau) {
+    const { src, dst, rs, rd, X, Z, dir, T, flex } = this;
+    const { Wp, Hp } = this.a.d;
+    const e = (this.e = easeInOutSine(clamp(tau, 0, 1)));
+    const t = dir > 0 ? e : 1 - e; // (0 on the right, 1 on the left)
+    const stiff = 1 / (1 + this.n / 24);
+    const bend = dir * 0.4 * stiff * Math.pow(flex, 0.8) * Math.sin(2 * Math.PI * e);
+    const swap = Math.min(1, Math.abs(t - 0.5) / FOLD.swap);
+    const curl = 2.2 * Math.pow(flex, 0.7) * stiff * Math.pow(Math.sin(Math.PI * e), 0.8) * swap * swap * (3 - 2 * swap) * (t < 0.5 ? 1 : -1);
+    const dx = Math.cos(FOLD.angle) * Wp;
     for (let row = 0; row < 3; row++) {
-      // the hand lifts it by its lower corner: the tail a moment ahead of the head
-      const e = clamp(over(t + (1 - row) * 0.03 * stiff * Math.sin(Math.PI * t)), 0, 1);
-      const th = (i) => clamp(e + lead * (Math.pow(STATIONS[i], 1.3) - 0.35), 0, 1);
-      for (let i = 0; i < NC; i++) this.O[row * NC + i] = th(i);
+      const dy = ((row - 1) / 2) * Hp * Math.sin(FOLD.angle);
+      // how far it is turned, s of the way out along a leaf
+      const more = (s) => {
+        const xi = (s - FOLD.at) * dx + dy;
+        return bend * Math.pow(s, 1.6) + (xi > 0 ? curl * Math.pow(xi / FOLD.span, FOLD.power) : 0);
+      };
       for (let q = 0; q <= Q; q++) {
         const S = src[q];
         const D = dst[q];
         const o = (row * (Q + 1) + q) * NC;
-        const t0 = th(0);
-        let x = lerp(S.X[0], D.X[0], t0);
-        let z = lerp(S.Z[0], D.Z[0], t0);
+        // (a leaf on the inside of a bend gets there sooner, by as much as it has slid out past the others)
+        const h = (dir * T * (0.5 - q / Q)) / Wp;
+        const ang = (i) => {
+          const s = STATIONS[i];
+          return lerp(S.A[i], D.A[i], e) + more(clamp(s + h * more(s), 0, 1.1));
+        };
+        let x = lerp(S.X[0], D.X[0], e);
+        let z = lerp(S.Z[0], D.Z[0], e);
         X[o] = x;
         Z[o] = z;
-        let a0 = lerp(S.A[0], D.A[0], t0);
-        let f = t0;
-        let cx = 0;
-        let cz = 0;
+        let a0 = ang(0);
         for (let i = 1; i < NC; i++) {
-          f = th(i);
-          const a1 = lerp(S.A[i], D.A[i], f);
+          const a1 = ang(i);
           const ds = (STATIONS[i] - STATIONS[i - 1]) * Wp;
           const m = (a0 + a1) / 2;
           x += Math.cos(m) * ds;
           z += Math.sin(m) * ds;
           a0 = a1;
-          cx = lerp(rs[q].X[i], rd[q].X[i], f);
-          cz = lerp(rs[q].Z[i], rd[q].Z[i], f);
-          X[o + i] = x + cx;
-          Z[o + i] = z + cz;
+          X[o + i] = x + lerp(rs[q].X[i], rd[q].X[i], e);
+          Z[o + i] = z + lerp(rs[q].Z[i], rd[q].Z[i], e);
         }
       }
     }
@@ -144,6 +143,7 @@ export class Jump {
     const { P, R } = leaf;
     // (its first face lies as the page being read does until it lifts, its last as the page it becomes once it's down)
     const sd = (this.dir > 0) === !which ? 1 : -1;
+    const down = sd * (which ? smoothstep(0.9, 0.985, this.e) : 1 - smoothstep(0.015, 0.1, this.e));
     for (let j = 0; j < NR; j++)
       for (let i = 0; i < NC; i++) {
         this.at(q, i, LV[j], out);
@@ -151,9 +151,7 @@ export class Jump {
         P[o * 3] = out[0];
         P[o * 3 + 1] = (LV[j] - 0.5) * H;
         P[o * 3 + 2] = out[1] + 0.006;
-        const v = LV[j];
-        const e = this.O[i] * (2 * v - 1) * (v - 1) + this.O[NC + i] * 4 * v * (1 - v) + this.O[2 * NC + i] * v * (2 * v - 1);
-        R[o] = sd * (which ? smoothstep(0.9, 0.985, e) : 1 - smoothstep(0.015, 0.1, e));
+        R[o] = down;
       }
     leaf.shaped();
     const f = this.faces[which];

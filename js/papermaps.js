@@ -4,6 +4,7 @@
 //   near    the fibres, a 6.4 cm square: which way the surface tilts (RG), how high it stands (B)
 //   far     what is broader than a millimetre, 20.5 cm: its tilt (RG), how thick the pulp lies (B), flecks (A: 1 none)
 //   cockle  the slow waves a sheet dries into, 19 cm: their tilt (RG)
+//   marks   what age and hands leave on it, 10 cm: foxing (R), grime (G), a deckled edge's line (B, read along y)
 
 import * as THREE from 'three';
 
@@ -53,6 +54,41 @@ void main() {
   gl_FragColor = vec4(0.5 + s * 0.021, 0.5, 1.0);
 }`;
 
+// Foxing: rust that crept out from specks in the pulp, so a small dark heart in a wide pale stain with a frayed edge, many
+// close together here and none there. Grime: blotches, drawn out a little the way a thumb rubs. A deckled edge: slow bays,
+// and between them single fibres that stand out.
+const MARKS = `const float N = 512.0;
+float r(vec2 p, float n) { p = mod(p, n); return fract(sin(dot(p, vec2(127.1, 311.7)) + n) * 43758.5453); }
+float wave(vec2 u, float n) {
+  vec2 p = u * n, i = floor(p), f = p - i;
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(r(i, n), r(i + vec2(1.0, 0.0), n), f.x), mix(r(i + vec2(0.0, 1.0), n), r(i + vec2(1.0), n), f.x), f.y);
+}
+float fine(vec2 u, float n) { return 0.52 * wave(u, n) + 0.27 * wave(u + 0.37, 2.0 * n) + 0.14 * wave(u + 0.71, 4.0 * n) + 0.07 * wave(u + 0.13, 8.0 * n); }
+float spots(vec2 u, float n, float often, float big) {
+  vec2 p = u * n, i = floor(p);
+  float v = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 c = i + vec2(x, y);
+    float a = r(c + 0.3, n), b = r(c + 5.7, n), k = r(c + 9.1, n), w = r(c + 3.3, n);
+    vec2 at = c + 0.2 + 0.6 * vec2(a, b);
+    if (w > often * smoothstep(0.35, 0.75, wave(at / n, 4.0))) continue;
+    float R = big * (0.25 + 0.75 * k * k);
+    float d = length(p - at) * (0.75 + 0.5 * fine(u + a, 32.0)) / R;
+    v = max(v, (0.55 + 0.45 * b) * (0.42 * exp(-d * d * 1.1) + 0.58 * smoothstep(0.42, 0.08, d)));
+  }
+  return v;
+}
+void main() {
+  vec2 u = gl_FragCoord.xy / N;
+  float fox = max(spots(u, 9.0, 0.7, 0.62), max(spots(u + 0.31, 21.0, 0.6, 0.6), 0.8 * spots(u + 0.77, 47.0, 0.5, 0.6)));
+  float grime = clamp(1.9 * (0.62 * fine(vec2(u.x + 0.06 * wave(u, 6.0), u.y), 5.0) + 0.38 * fine(vec2(u.x + 2.0 * u.y, u.y), 23.0)) - 0.45, 0.0, 1.0);
+  vec2 e = vec2(0.5, u.y);
+  float hairs = r(vec2(floor(u.y * 512.0), 3.0), 512.0);
+  float line = 0.5 + 0.75 * (wave(e, 5.0) - 0.5) + 0.42 * (wave(e + 0.2, 17.0) - 0.5) + 0.25 * (wave(e + 0.4, 61.0) - 0.5) - 0.55 * smoothstep(0.93, 1.0, hairs) + 0.1 * hairs;
+  gl_FragColor = vec4(fox, grime, clamp(line, 0.0, 1.0), 1.0);
+}`;
+
 export class PaperMaps {
   /** changed: called when the paper on screen has changed. slopes(type): what one step of a picture's value is (paper.js). */
   constructor(renderer, { aniso = 4, changed = () => {}, relief }) {
@@ -67,6 +103,7 @@ export class PaperMaps {
     this.near = map(1024);
     this.far = map(512);
     this.cockle = map(256);
+    this.age = map(512);
     this.pictures = new Map(); // the last few types' pictures, decoded
     this.type = null; // what the maps hold
     this.want = 'wove';
@@ -127,6 +164,7 @@ export class PaperMaps {
     this.draw(plain, this.far);
     plain.dispose();
     this.pass(COCKLE, {}, this.cockle);
+    this.pass(MARKS, {}, this.age);
   }
 
   make(type, img) {

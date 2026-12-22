@@ -1,5 +1,5 @@
 // What the books stand on, and the wall behind: a seamless sweep of paper in the page's own colour (or, with a plank
-// or in a bookcase, a wall). It is drawn over the page's flat background as a veil: the shade under and beside the
+// or in a bookcase, a wall). It is drawn over the page's flat background (main.js clears to it) as a veil: the shade under and beside the
 // books, the window's soft shadow, a lamp's pool of light, and the books mirrored faintly in the satin ground.
 //
 // Every book is an upright box, so all of that can be written down instead of being drawn into shadow maps: what share
@@ -13,7 +13,8 @@ import { roomLight, ROOM_LIGHT_GLSL, PAST_RIMS_GLSL, SOLE_GLSL, OPEN, DAY } from
 
 const MAX = 24; // boxes at once
 const FLOORS = 3;
-const SWEEP = 46; // how far behind the spines the ground has curved up into the wall
+const SWEEP = 17; // how far behind the spines the wall stands: close enough for a lamp's glow and the books' shadows
+const BEND = 11; // … and how gently the ground turns up into it
 
 const QUAD = `out vec2 vS;
 void main() { vS = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
@@ -57,7 +58,7 @@ vec3 groundAt(vec3 v, out vec3 n, out float lies) {
   }
   n = vec3(0.0, lies, 1.0 - lies);
   if (ground.z > 0.5) { // the ground turns up into the wall
-    float c = lies > 0.5 ? 0.5 * smoothstep(ground.x + 26.0, ground.x, p.z) : 0.5 + 0.5 * smoothstep(0.0, 26.0, p.y - base);
+    float c = lies > 0.5 ? 0.5 * smoothstep(ground.x + ${BEND.toFixed(1)}, ground.x, p.z) : 0.5 + 0.5 * smoothstep(0.0, ${BEND.toFixed(1)}, p.y - base);
     n = vec3(0.0, cos(c * HALF_PI), sin(c * HALF_PI));
   }
   return p;
@@ -244,7 +245,7 @@ void main() {
       if (B.y < 0.0 && B.w - p.y < 1.1) continue; // (a lamp's foot: see the last step, where its edge can be crisp)
       hide(into(A, p.xz - A.xy), B.xy, B.z - p.y, B.w - p.y);
     }
-    else if (ground.z < 0.5) {
+    else {
       // on a wall close behind, a book stands out like a box on the ground
       float t = B.y < 0.0 ? B.x : B.y;
       vec2 e = vec2(abs(A.z) * B.x + abs(A.w) * t, 0.5 * (B.w - B.z));
@@ -255,8 +256,12 @@ void main() {
     // (books side by side each take their own part of a light: together all of it, with no chink between them)
     ok = min(vec4(1.0), ok + covers(A, B, p, ak, ek, vec2(0.33, 0.4), 1e4));
     // (a lamp's own foot, the round things here: see the last step, where its edge can be crisp)
-    if (has0 && B.y > 0.0) of0 = min(vec4(1.0), of0 + covers(A, B, p, normalize(d0.xz), atan(d0.y, length(d0.xz)), vec2(clamp(flameP[0].w / l0, 0.03, 0.5)), length(d0.xz)));
-    if (has1 && B.y > 0.0) of1 = min(vec4(1.0), of1 + covers(A, B, p, normalize(d1.xz), atan(d1.y, length(d1.xz)), vec2(clamp(flameP[1].w / l1, 0.03, 0.5)), length(d1.xz)));
+    // On the wall behind them the books throw one broad soft shadow, as a full row does: no slips of light through the
+    // chinks between them, or through the place the book you look at came out of.
+    bool wall = lies < 0.5 && p.z < ground.x + 0.5; // (not on a board's front edge)
+    vec4 C = wall && B.y > 0.0 && B.x < 100.0 ? vec4(B.xy + vec2(0.6, 0.6 + 6.0 * smoothstep(0.5, 1.0, abs(A.z))), B.zw) : B;
+    if (has0 && B.y > 0.0) of0 = min(vec4(1.0), of0 + covers(A, C, p, normalize(d0.xz), atan(d0.y, length(d0.xz)), vec2(clamp((wall ? 5.0 : 2.2) * flameP[0].w / l0, 0.05, 0.5)), length(d0.xz)));
+    if (has1 && B.y > 0.0) of1 = min(vec4(1.0), of1 + covers(A, beamOn > 0.5 ? B : C, p, normalize(d1.xz), atan(d1.y, length(d1.xz)), vec2(clamp((beamOn > 0.5 ? 1.0 : wall ? 5.0 : 2.2) * flameP[1].w / l1, 0.02, 0.5)), length(d1.xz)));
     if (ground.w > 0.0 && lies > 0.5) {
       float w = dot(covers(A, B, p, ar, er, ground.z > 0.5 ? vec2(0.06, 0.05) : vec2(0.14, 0.1), 1e4), vec4(0.25)); // (wood is less smooth than the paper sweep)
       mir += vec4(boxC[i] * w, w);
@@ -287,9 +292,10 @@ uniform vec4 feet[2];
 ${PAST_RIMS_GLSL}
 ${SOLE_GLSL}
 vec3 stageLamps(vec4 s, vec3 p) {
-  vec3 E = flameC[0] * (s.g / 400.0);
-  if (flameC[1].x + flameC[1].z > 0.0) E += flameC[1] * (s.b / 400.0) * lampWay(p);
-  return E;
+  vec3 a = flameC[0] * (s.g / 400.0);
+  vec3 b = flameC[1].x + flameC[1].z > 0.0 ? flameC[1] * (s.b / 400.0) * lampWay(p) : vec3(0.0);
+  // (a wall in the sun is darker than a page in it)
+  return beamOn > 0.5 ? folioLamp(a) + b * 0.74 : folioLamp(a + b);
 }
 `;
 
@@ -370,7 +376,7 @@ void main() {
     }
   }
   vec3 lamps = stageLamps(s, p);
-  vec3 day = levels * s.r;
+  vec3 day = levels * s.r * mix(vec3(0.95, 1.0, 1.06), vec3(1.0), smoothstep(0.35, 1.0, s.r)); // (cooler where the window's light doesn't reach)
   vec3 want = mix(paint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black) * (1.0 - s.a) + texture(tMirror, uv).rgb * (day + lamps) * s.a;
   want = folioEase(want);
   want = mix(want * 12.92, 1.055 * pow(max(want, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, want));
@@ -382,7 +388,8 @@ void main() {
   float veil = 1.0 - m;
   outColor = vec4(add + step(0.002, dot(add, vec3(1.0))) * dither, veil + step(0.002, veil) * dither) * strength;
 }`,
-        { blending: THREE.NoBlending }, // (the first thing drawn, on an empty canvas)
+        // (the first thing drawn, before the books: a veil, though it goes with the solid things)
+        { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor },
       ),
     );
     this.mesh.frustumCulled = false;

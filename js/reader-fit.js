@@ -174,7 +174,7 @@ export class ReaderFit {
     const cm = (fit.scale * this.app.height) / (2 * Math.tan((this.app.camera.fov * DEG) / 2) * fit.dist); // px
     const w = this.halfWidth;
     const h = d.Hc / 2;
-    F.rise = (l) => (l.cone ? 34 : l.rise);
+    F.rise = (l) => (l.cone ? 34 : l.rise + 1.5);
     F.foot = (l, side) => {
       const r = l.foot;
       if (l.cone) return F.at.set(side * 5, h + 2, -d.bt);

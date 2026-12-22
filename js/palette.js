@@ -5,18 +5,21 @@
 import * as THREE from 'three';
 import { themePalette } from './textures.js';
 
-const THEME = {
-  light: { bg: '#e8e7e0', fg: '#191715' },
-  dark: { bg: '#000000', fg: '#f7f7ef' },
-};
+/** What a wall can be painted: plaster, black, or the colour of the book you are at (its cloth, deepened). */
+export const WALLS = [
+  { key: 'light', label: 'Plaster', bg: '#e6e3db', fg: '#1a1917' },
+  { key: 'dark', label: 'Black', bg: '#000000', fg: '#f4f4f0' },
+  { key: 'color', label: 'The colour of the book', bg: null },
+];
+const wall = (key) => WALLS.find((w) => w.key === key && w.bg) || WALLS[0];
 const CREAM = new THREE.Color('#f3e8d3');
 const hex = (c) => '#' + c.getHexString();
 
 export class Palette {
   constructor() {
-    this.paint = new THREE.Color(THEME.light.bg); // what the ground and the walls are painted
+    this.paint = new THREE.Color(WALLS[0].bg); // what the ground and the walls are painted
     this.bg = this.paint.clone(); // … as it looks in the light there is: the page's background
-    this.ink = new THREE.Color(THEME.light.fg);
+    this.ink = new THREE.Color(WALLS[0].fg);
     this.fg = this.ink.clone();
     this.toPaint = this.paint.clone();
     this.toInk = this.ink.clone();
@@ -28,7 +31,7 @@ export class Palette {
   /** A theme, or the colours of a book ('color'). */
   set(theme, look, now = false) {
     this.theme = theme;
-    const T = theme === 'color' && look ? themePalette(look) : THEME[theme] || THEME.light;
+    const T = theme === 'color' && look ? themePalette(look) : wall(theme);
     this.toPaint.set(T.bg);
     this.toInk.set(T.fg);
     if (now) {

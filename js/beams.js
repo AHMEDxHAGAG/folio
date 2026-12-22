@@ -6,33 +6,41 @@ import * as THREE from 'three';
 import { roomLight } from './roomlight.js';
 
 const VERT = 'varying vec2 u;\nvoid main() { u = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+const NOISE = 'float n(float x) { float i = floor(x); float f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(fract(sin(i * 12.99) * 437.58), fract(sin((i + 1.0) * 12.99) * 437.58), f) - 0.5; }';
 const FRAG = {
   sun: `uniform sampler2D map;
 uniform float t;
 uniform float live;
 uniform float flip;
 varying vec2 u;
-float n(float x) { float i = floor(x); float f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(fract(sin(i * 12.99) * 437.58), fract(sin((i + 1.0) * 12.99) * 437.58), f) - 0.5; }
+${NOISE}
+vec2 turn(vec2 p, vec2 o, float a) { vec2 d = p - o; float c = cos(a); float s = sin(a); return o + vec2(c * d.x - s * d.y, s * d.x + c * d.y); }
 void main() {
   vec2 p = vec2(flip > 0.0 ? 1.0 - u.x : u.x, u.y);
-  // twigs hang from the corner: the further out, the more the breeze moves them
-  float r = length(p - vec2(0.05, 1.0));
-  vec2 a = live * r * (vec2(n(t * 0.45), n(t * 0.37 + 9.0)) * 0.06 + 0.008 * vec2(sin(t * 1.9 + p.y * 9.0), sin(t * 1.4 + p.x * 8.0)));
-  vec2 b = live * (vec2(n(t * 0.28 + 30.0), n(t * 0.24 + 50.0)) * 0.05 + 0.006 * vec2(sin(t * 1.1 + p.y * 7.0), sin(t * 0.9 + p.x * 6.0)));
-  float near = texture2D(map, clamp(p + a, 0.003, 0.997)).g;
-  float far = texture2D(map, clamp(p + b, 0.003, 0.997)).b;
-  gl_FragColor = vec4(vec3(texture2D(map, p).r * mix(1.0, near, 0.92) * mix(1.0, far, 0.6)), 1.0);
+  // a twig swings about where it grows from; its leaves tremble a little on their stalks; the breeze comes and goes
+  float gust = live * (0.75 + 1.1 * n(t * 0.11 + 70.0));
+  vec2 shiver = gust * 0.0035 * vec2(sin(t * 2.3 + p.y * 17.0) + sin(t * 1.1 + p.x * 9.0), sin(t * 1.9 + p.x * 15.0));
+  vec2 a = turn(p, vec2(-0.02, 0.86), gust * (0.11 * n(t * 0.46) + 0.022 * sin(t * 1.35))) + shiver;
+  vec2 b = turn(p, vec2(1.04, 0.48), gust * (0.12 * n(t * 0.39 + 20.0) + 0.02 * sin(t * 1.15 + 2.0))) + shiver.yx;
+  vec2 c = p + gust * (vec2(n(t * 0.28 + 30.0), n(t * 0.24 + 50.0)) * 0.05 + 0.006 * vec2(sin(t * 1.1 + p.y * 7.0), sin(t * 0.9 + p.x * 6.0)));
+  float twigs = texture2D(map, clamp(a, 0.003, 0.997)).g * texture2D(map, clamp(b, 0.003, 0.997)).b;
+  float tree = texture2D(map, clamp(c, 0.003, 0.997)).a;
+  gl_FragColor = vec4(vec3(texture2D(map, p).r * twigs * mix(1.0, tree, 0.5)), 1.0);
 }`,
   rain: `uniform sampler2D map;
 uniform float t;
 uniform float live;
 uniform float flip;
 varying vec2 u;
+${NOISE}
 void main() {
   vec2 p = vec2(flip > 0.0 ? 1.0 - u.x : u.x, u.y);
   float drops = texture2D(map, p).g - 0.5;
-  float run = texture2D(map, p + vec2(0.0, t * 0.05)).b + texture2D(map, p * vec2(1.0, 0.9) + vec2(0.37, t * 0.083 + 0.4)).b - 1.0;
-  gl_FragColor = vec4(vec3(texture2D(map, p).r * clamp(0.93 + min(1.0, live) * (0.3 * drops + 0.42 * run), 0.0, 1.0)), 1.0);
+  // the threads keep more or less to their ways down the pane, what runs in them doesn't
+  vec2 near = vec2(p.x + 0.006 * sin(p.y * 11.0 + t * 0.5), p.y * 0.8 + t * 0.045);
+  vec2 far = vec2(p.x * 0.9 + 0.31 + 0.008 * sin(p.y * 7.0 - t * 0.37), p.y * 0.7 + t * 0.028);
+  float run = 1.05 * (texture2D(map, near).b - 0.5) + 0.8 * (texture2D(map, far).a - 0.5);
+  gl_FragColor = vec4(vec3(texture2D(map, p).r * clamp(0.78 + min(1.2, live) * (0.42 * drops + run), 0.0, 1.0)), 1.0);
 }`,
 };
 
@@ -40,7 +48,7 @@ export class Beams {
   constructor(app) {
     this.app = app;
     this.layers = {}; // light id → its layers' texture, or 'loading'
-    this.target = new THREE.WebGLRenderTarget(256, 256, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.target = new THREE.WebGLRenderTarget(512, 512, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.cam = new THREE.Camera();
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
     this.quad.frustumCulled = false;
@@ -81,7 +89,7 @@ export class Beams {
     renderer.setRenderTarget(was);
   }
 
-  /** The three layers come as one grey picture, one under the other: into one texture's three colours. */
+  /** The four layers come as one grey picture, one under the other: into one texture's four channels. */
   async load(renderer, id) {
     this.layers[id] = 'loading';
     const src = await new THREE.TextureLoader().loadAsync(`assets/light/${id}.webp`).catch(() => null);
@@ -93,7 +101,7 @@ export class Beams {
     const m = new THREE.ShaderMaterial({
       uniforms: { src: { value: src } },
       vertexShader: VERT,
-      fragmentShader: 'uniform sampler2D src;\nvarying vec2 u;\nfloat at(float k) { return texture2D(src, vec2(u.x, (2.0 - k + u.y) / 3.0)).r; }\nvoid main() { gl_FragColor = vec4(at(0.0), at(1.0), at(2.0), 1.0); }',
+      fragmentShader: 'uniform sampler2D src;\nvarying vec2 u;\nfloat at(float k) { return texture2D(src, vec2(u.x, (3.0 - k + u.y) / 4.0)).r; }\nvoid main() { gl_FragColor = vec4(at(0.0), at(1.0), at(2.0), at(3.0)); }',
       depthTest: false,
       depthWrite: false,
     });

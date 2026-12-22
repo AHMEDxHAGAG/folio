@@ -10,8 +10,17 @@ import { READ_PITCH } from './reader-common.js';
 const vec = (x, y, z) => ({ value: new THREE.Vector3(x, y, z) });
 
 /** Folio's daylight on a white sheet lying where you read adds up to 1: half from the room, half from the window. */
-export const DAY = { dome: [0.5, 0.506, 0.516], key: [0.712, 0.7035, 0.689] };
+// (the window's light a little warm, what's left in the shade a little cool)
+export const DAY = { dome: [0.485, 0.506, 0.533], key: [0.741, 0.7035, 0.643] };
 const KEY = new THREE.Vector3(-0.6, 0.42, 0.72).normalize().applyAxisAngle(new THREE.Vector3(1, 0, 0), READ_PITCH);
+
+/** GLSL: how the eye takes a lamp's light: close to it things go creamy, further off they keep the flame's own colour. */
+export const LAMP_GLSL = /* glsl */ `
+#ifndef FOLIO_LAMP
+#define FOLIO_LAMP
+vec3 folioLamp(vec3 x) { return 1.5 * x / (x + 1.4); }
+#endif
+`;
 
 export const roomLight = {
   dome: vec(...DAY.dome),
@@ -58,11 +67,11 @@ float pastRims(int i, float q) {
     float o = max(q - r.x, 1e-3);
     float e = r.y * q / o; // from here you see it down to this height
     float m = 0.5 * (z.x + z.y);
-    float soft = (fw + z.w * r.y / (m - r.y)) * r.x * r.y / (o * o);
+    float soft = (fw + 2.4 * z.w * r.y / (m - r.y)) * r.x * r.y / (o * o);
     float seen = smoothstep(0.0, 1.0, 0.5 + (m - e) / max(z.y - z.x, min(soft, 1.2 * e)));
     k = min(k, j == 0 ? seen : 1.0 - z.z * (1.0 - seen));
   }
-  return k;
+  return mix(0.38, 1.0, k); // (what is lit round about sends some of it back)
 }
 `;
 
@@ -89,6 +98,7 @@ float underSole(vec4 so, float q) {
  */
 export const ROOM_LIGHT_GLSL = /* glsl */ `
 #define HALF_PI 1.57079633
+${LAMP_GLSL}
 uniform vec3 dome;
 uniform vec3 keyDir;
 uniform vec3 key;
@@ -189,16 +199,18 @@ vec3 roomLightAt(vec3 p, vec3 n, vec3 ng, vec3 eyeward, float rough, out vec2 ga
   vec2 sz = clamp(vec2(flameP[0].w / l0, flameP[1].w / l1), 0.02, 0.6);
   vec2 v = smoothstep(vec2(g0.x, g1.x) - sz, vec2(g0.x, g1.x) + sz, af) * (1.0 - smoothstep(vec2(g0.y, g1.y) - sz, vec2(g0.y, g1.y) + sz, af));
   glint = vec3(0.0);
+  vec3 lamps = vec3(0.0);
   if (flameC[0].x > 0.0) {
     vec3 e = flameC[0] * softCos(dot(n, d0) / l0, sz.x) / (l0 * l0) * v.x;
-    E += e;
+    lamps += e;
     glint += e * glintOf(n, d0 / l0, eyeward, min(1.0, rough + sz.x * 0.3));
   }
   if (flameC[1].x + flameC[1].z > 0.0) {
     vec3 e = flameC[1] * softCos(dot(n, d1) / l1, sz.y) / (l1 * l1) * v.y * lampWay(p);
-    E += e;
+    if (beamOn > 0.5) E += e;
+    else lamps += e;
     glint += e * glintOf(n, d1 / l1, eyeward, min(1.0, rough + sz.y * 0.3));
   }
-  return E;
+  return E + folioLamp(lamps);
 }
 `;

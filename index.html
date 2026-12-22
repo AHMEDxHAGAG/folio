@@ -5,156 +5,101 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Folio</title>
 <meta name="description" content="A personal PDF library: a 3D bookshelf and reader with highlighter, pen and pencil, fully offline.">
-<meta name="theme-color" content="#e8e7e0">
+<meta name="theme-color" content="#e6e3db">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Folio">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="preload" href="fonts/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/instrument-serif-latin-400-italic.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/ibm-plex-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/folio-serif.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js" } }</script>
 </head>
+<!-- .s: only on the shelf; .r: only while a book is open. Icons and names: ui.js -->
 <body data-theme="light" data-mode="shelf">
 <canvas id="stage" aria-label="Bookshelf"></canvas>
 
-<header class="top">
-  <div class="top-row">
-    <button class="brand" id="brand" type="button" aria-label="Folio — back to the shelf">FOLIO</button>
-    <div class="top-right">
-      <div class="add-wrap">
-        <button class="mono-btn" id="add-btn" type="button" aria-haspopup="menu" aria-expanded="false">[ + ADD ]</button>
-        <div id="add-menu" role="menu" hidden>
-          <button type="button" class="mono-btn" role="menuitem" id="add-files">[ PDF FILES ]</button>
-          <button type="button" class="mono-btn" role="menuitem" id="add-folder-btn">[ A FOLDER ]</button>
-          <p class="note">A folder becomes one of your shelves, its subfolders its sections. You can also drop files or folders on the window.</p>
-        </div>
-      </div>
-      <span class="mono dim" id="count">[ 0 BOOKS ]</span>
-    </div>
+<header id="bar">
+  <div class="cap">
+    <button type="button" class="ib r" id="rb-close" data-i="left" data-n="Back to the shelf"></button>
+    <button type="button" class="ib" id="now-btn" data-i="index" data-n="All books"></button>
+    <button type="button" class="ib s" id="sort-btn" data-i="arrange" data-n="Arrange the shelf" aria-haspopup="true" aria-expanded="false"></button>
   </div>
-  <div class="sub-row">
-    <button class="mono-btn" id="sort-btn" type="button" aria-label="Arrange the shelf" aria-expanded="false">[ FULL LIBRARY ]</button>
-    <div class="sub-right">
-    <button class="icon-btn light-btn" id="light-btn" type="button" aria-label="Reading light" aria-pressed="false" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1" id="light-icon"><path d="M10 2.2c1.7 2 2 3.4 0 5.1-2-1.7-1.7-3.1 0-5.1z" stroke-linejoin="round"/><path d="M10 7.3v1.6"/><rect x="6.6" y="9" width="6.8" height="8.4" rx="0.6"/></svg><span class="ct" id="light-time"></span></button>
-    <button class="icon-btn" id="settings-btn" type="button" aria-label="Settings" title="Settings"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"><path d="M3 5.5h8.5M15 5.5h2M3 10h3M9.5 10h7.5M3 14.5h9M15.5 14.5h1.5"/><circle cx="13.2" cy="5.5" r="1.7"/><circle cx="7.8" cy="10" r="1.7"/><circle cx="13.8" cy="14.5" r="1.7"/></svg></button>
-    <button class="icon-btn" id="theme-btn" type="button" aria-label="Theme: light">
-      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.6" fill="none" stroke="currentColor" stroke-width="1.2"/><g stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M10 1.8v2.2M10 16v2.2M1.8 10H4M16 10h2.2M4.2 4.2l1.6 1.6M14.2 14.2l1.6 1.6M4.2 15.8l1.6-1.6M14.2 5.8l1.6-1.6"/></g></svg>
-    </button>
-    </div>
+  <button type="button" id="bar-name" hidden></button>
+  <div class="cap">
+    <button type="button" class="ib r" id="rb-bookmark" data-i="flag" data-n="Bookmark" aria-pressed="false"></button>
+    <button type="button" class="ib" id="details-btn" data-i="info" data-n="About this book"></button>
+    <button type="button" class="ib" id="light-btn" data-n="Light and room" aria-haspopup="true" aria-expanded="false"><span data-i="lamp"></span><span id="light-time"></span></button>
+    <button type="button" class="ib s" id="add-btn" data-i="plus" data-n="Add PDFs" aria-haspopup="true" aria-expanded="false"></button>
+    <button type="button" class="ib" id="settings-btn" data-i="settings" data-n="Settings"></button>
   </div>
 </header>
 
-<div id="marquee" aria-hidden="true"><div class="track"></div></div>
-
 <section id="empty" hidden>
-  <h1>An empty shelf.</h1>
-  <p>Add PDFs from this device. They stay here — nothing is uploaded.</p>
-  <div class="empty-acts"><button class="mono-btn big" id="empty-add" type="button">[ + ADD PDFS ]</button><button class="mono-btn big" id="empty-folder" type="button">[ + ADD A FOLDER ]</button></div>
-  <p class="mono dim hint-drop">A folder becomes a shelf, its subfolders sections. Or drop files anywhere.</p>
+  <button type="button" id="empty-add" data-i="plus" data-n="Add PDFs"></button>
+  <button type="button" class="btn" id="empty-folder">Add a folder</button>
 </section>
 
-<nav id="readerbar" aria-label="Reader controls" hidden>
-  <button type="button" class="rb back" id="rb-back" hidden aria-label="Back to where you were reading"><span aria-hidden="true">[</span><svg viewBox="0 0 12 10" aria-hidden="true"><path d="M4.4 1.4L1.2 4.6l3.2 3.2M1.6 4.6h6a3.1 3.1 0 0 1 0 6.2H6" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span id="rb-back-p">1</span><span aria-hidden="true">]</span></button>
-  <button type="button" class="rb" id="rb-prev" aria-label="Previous page"><span aria-hidden="true">[</span><svg viewBox="0 0 12 10" aria-hidden="true"><path d="M11 5H1.5M5 1.2L1.2 5 5 8.8" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span aria-hidden="true">]</span></button>
-  <button type="button" class="rb readout" id="rb-pages" aria-label="Go to page"><span id="rb-left">1</span><span class="sep" aria-hidden="true">·</span><span id="rb-right">2</span></button>
-  <button type="button" class="rb" id="rb-next" aria-label="Next page"><span aria-hidden="true">[</span><svg viewBox="0 0 12 10" aria-hidden="true"><path d="M1 5h9.5M7 1.2L10.8 5 7 8.8" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span aria-hidden="true">]</span></button>
-  <button type="button" class="rb icon" id="rb-bookmark" aria-label="Flag this spread" aria-pressed="false"><svg viewBox="0 0 12 14" aria-hidden="true"><path class="pole" d="M2.5 13.4V1.2" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M2.5 1.6h8l-2 2.9 2 2.9h-8z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></button>
-  <button type="button" class="rb icon" id="rb-mag" aria-label="Turn on magnifier" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 5.3v5.4M5.3 8h5.4" stroke="currentColor" stroke-width="1.2"/><path d="M12.2 12.2l5.2 5.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
-  <span class="swatches" role="group" aria-label="Highlighter">
-    <button type="button" class="rb sw" id="rb-pink" data-tool="pink" aria-label="Pink highlighter" aria-pressed="false"><i style="--ink:#ff5fa8"></i></button><button type="button" class="rb sw" id="rb-yellow" data-tool="yellow" aria-label="Yellow highlighter" aria-pressed="false"><i style="--ink:#f4e400"></i></button>
-  </span>
-  <button type="button" class="rb icon" id="rb-pen" data-tool="pen" aria-label="Pen" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><g transform="rotate(45 10 10)" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"><path d="M7.4 2.3h5.2l1.2 6.6L10 17.9 6.2 8.9z"/><path d="M10 17.9v-6.4"/><circle cx="10" cy="10.3" r="1.05"/></g></svg></button>
-  <button type="button" class="rb icon" id="rb-pencil" data-tool="pencil" aria-label="Pencil" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 16.5l1-4L13.8 3.2l3 3-9.3 9.3z M11.8 5.2l3 3 M4.5 12.5l3 3" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><path d="M3.5 16.5l.5-2 1.5 1.5z" fill="currentColor"/></svg></button>
-  <button type="button" class="rb icon" id="rb-eraser" data-tool="eraser" aria-label="Eraser" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 16.5h9M3.6 12.6l7.6-7.6a1.6 1.6 0 0 1 2.3 0l2.5 2.5a1.6 1.6 0 0 1 0 2.3L10 16.5H7.5z M8.2 8l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/></svg></button>
-  <button type="button" class="rb icon" id="rb-undo" aria-label="Undo last mark" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4.5L3 8.5l4 4M3.5 8.5h8.5a4.5 4.5 0 0 1 0 9H8" fill="none" stroke="currentColor" stroke-width="1.15"/></svg></button>
-  <button type="button" class="rb" id="rb-close" aria-label="Close the book" title="Close (Esc)">[ X ]</button>
+<nav id="tray" aria-label="Pages and tools" hidden>
+  <div class="tray-pages">
+    <button type="button" class="ib" id="rb-back" hidden></button>
+    <button type="button" class="ib" id="rb-prev" data-i="left" data-n="Previous page"></button>
+    <button type="button" id="rb-pages" aria-label="Go to a page"><span id="rb-left">1</span><i aria-hidden="true">–</i><span id="rb-right">2</span></button>
+    <button type="button" class="ib" id="rb-next" data-i="right" data-n="Next page"></button>
+  </div>
+  <div class="tray-tools" role="group" aria-label="Tools">
+    <button type="button" id="rb-pen" data-tool="pen" aria-pressed="false"></button>
+    <button type="button" id="rb-pencil" data-tool="pencil" aria-pressed="false"></button>
+    <button type="button" id="rb-yellow" data-tool="yellow" aria-pressed="false"></button>
+    <button type="button" id="rb-pink" data-tool="pink" aria-pressed="false"></button>
+    <button type="button" id="rb-eraser" data-tool="eraser" aria-pressed="false"></button>
+  </div>
+  <div class="tray-more">
+    <button type="button" class="ib" id="rb-undo" data-i="undo" data-n="Undo" disabled></button>
+    <button type="button" class="ib" id="rb-mag" data-i="loupe" data-n="Reading glass" aria-pressed="false"></button>
+  </div>
 </nav>
+<button type="button" id="tray-mini" aria-label="Tools"></button>
 
-<div id="goto" hidden>
-  <div class="goto-inner">
-    <label class="mono" for="goto-range">GO TO PAGE</label>
-    <input type="range" id="goto-range" min="1" max="2" value="1">
-    <div class="goto-row"><input type="number" id="goto-num" min="1" inputmode="numeric"><span class="mono dim" id="goto-of">/ 2</span><button type="button" class="mono-btn" id="goto-go">[ GO ]</button></div>
+<div class="pop menu" id="add-menu" role="menu" hidden>
+  <button type="button" role="menuitem" id="add-files"><span data-i="file"></span>PDFs</button>
+  <button type="button" role="menuitem" id="add-folder-btn"><span data-i="folder"></span>A folder, as a shelf</button>
+</div>
+
+<div class="pop" id="arrange-pop" aria-label="Arrange the shelf" hidden>
+  <div class="cols">
+    <div class="menu" id="ap-group" role="radiogroup" aria-label="Group"><h3>Group</h3></div>
+    <div class="menu" id="ap-order" role="radiogroup" aria-label="Order"><h3>Order</h3></div>
+  </div>
+  <div id="ap-shelves" hidden></div>
+</div>
+
+<div class="pop" id="light-pop" aria-label="Light and room" hidden>
+  <div class="lights" id="lp-lights" role="group" aria-label="Lights"></div>
+  <div id="lp-more"></div>
+  <div class="room">
+    <div class="swatches" id="lp-wall" role="radiogroup" aria-label="Wall"></div>
+    <div class="swatches s" id="lp-board" role="radiogroup" aria-label="Board"></div>
   </div>
 </div>
 
-<div id="arrange-pop" hidden aria-label="Arrange the shelf">
-  <div class="ip-head"><span class="mono">[ Arrange the shelf ]</span><button type="button" class="mono-btn" id="ap-done">[ Done ]</button></div>
-  <div class="ap-row"><span class="ip-l mono">Group</span><div class="ap-opts" id="ap-group" role="radiogroup" aria-label="Group"></div></div>
-  <div class="ap-row"><span class="ip-l mono">Order</span><div class="ap-opts" id="ap-order" role="radiogroup" aria-label="Order"></div></div>
-  <div class="ap-row"><span class="ip-l mono"></span><div class="ap-opts"><button type="button" class="mono-btn" id="ap-reverse" role="switch" aria-checked="false">[ Reverse ]</button></div></div>
-  <div class="ap-row"><span class="ip-l mono">Shelf</span><div class="ap-opts" id="ap-plank" role="radiogroup" aria-label="Shelf style"></div></div>
-  <div class="ap-shelves" id="ap-shelves" hidden>
-    <span class="ip-l mono">Your shelves</span>
-    <ul class="list" id="ap-shelf-list"></ul>
-    <div class="new-shelf-row"><input class="ap-field" id="ap-new-shelf" placeholder="New shelf" autocomplete="off" enterkeyhint="done" aria-label="Name of a new shelf"><button type="button" class="mono-btn" id="ap-add-shelf">[ + ADD ]</button></div>
-  </div>
-  <p class="note" id="ap-note"></p>
+<div class="pop" id="goto" aria-label="Go to a page" hidden>
+  <div class="goto-track"><input type="range" id="goto-range" min="1" max="2" value="1" aria-label="Page"><div id="goto-flags" aria-hidden="true"></div></div>
+  <div class="goto-num"><input type="number" id="goto-num" min="1" inputmode="numeric" enterkeyhint="go" aria-label="Page"><span id="goto-of"></span></div>
 </div>
 
-<div id="light-pop" hidden aria-label="Reading light">
-  <div class="ip-head"><span class="mono" id="lp-title">[ Reading light ]</span><button type="button" class="mono-btn" id="lp-done">[ Done ]</button></div>
-  <div class="lp-choices" role="radiogroup" aria-label="Light"><button type="button" data-light="candle" role="radio" aria-checked="false"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M10 2.2c1.7 2 2 3.4 0 5.1-2-1.7-1.7-3.1 0-5.1z" stroke-linejoin="round"/><path d="M10 7.3v1.6"/><rect x="6.6" y="9" width="6.8" height="8.4" rx="0.6"/></svg><span>Candle</span></button><button type="button" data-light="oil" role="radio" aria-checked="false"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M10 4.4c.8.9.9 1.6 0 2.4-.9-.8-.8-1.5 0-2.4z"/><path d="M8.6 2.6h2.8M8.9 2.6c0 1.8-1.7 2.6-1.7 4.6 0 1.3.8 2.1 1.3 2.6M11.1 2.6c0 1.8 1.7 2.6 1.7 4.6 0 1.3-.8 2.1-1.3 2.6M7.6 9.8h4.8M6 13c0-1.7 1.8-2.9 4-2.9s4 1.2 4 2.9-1.8 2.5-4 2.5-4-.8-4-2.5zM7.4 17.4h5.2M10 15.5v1.9"/></svg><span>Oil lamp</span></button><button type="button" data-light="desk" role="radio" aria-checked="false"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3.2 8.6a6.8 3.4 0 0 1 13.6 0z"/><path d="M10 8.6v7.6M6.2 17.4h7.6"/></svg><span>Banker's lamp</span></button><button type="button" data-light="fire" role="radio" aria-checked="false"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M10 2.6c2.6 2.7 4.6 4.9 4.6 8.4a4.6 4.6 0 0 1-9.2 0c0-2 1-3.4 2.2-4.6.2 1.6.9 2.5 1.8 2.9-.4-2.4.1-4.6.6-6.7z" stroke-linejoin="round"/><path d="M3.6 17.6h12.8"/></svg><span>Fireside</span></button><button type="button" data-light="sun" role="radio" aria-checked="false"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="3.2" y="3.2" width="13.6" height="13.6"/><path d="M10 3.2v13.6M3.2 8.2h13.6M3.2 12.6h13.6"/><path d="M14.6 1.6a2.2 2.2 0 1 1 0 .1z" /></svg><span>Sunny window</span></button><button type="button" data-light="rain" role="radio" aria-checked="false"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="3.2" y="3.2" width="13.6" height="13.6"/><path d="M10 3.2v13.6M3.2 8.2h13.6M3.2 12.6h13.6"/><path d="M6.4 5.2v1.4M13.2 9.6v1.6M6.6 14.2v1.2"/></svg><span>Rainy window</span></button></div>
-  <label class="ip-row" data-k="warmth"><span class="ip-l mono">Warmth</span><input type="range" id="lp-warmth" step="50"><span class="ip-v mono" id="lp-warmth-v"></span></label>
-  <label class="ip-row" data-k="time"><span class="ip-l mono">Time of day</span><input type="range" id="lp-time" min="7" max="20" step="0.25"><span class="ip-v mono" id="lp-time-v"></span></label>
-  <div class="ip-row" data-k="clock"><span class="ip-l mono"></span><div class="ip-seg"><button type="button" class="mono-btn" id="lp-clock" role="switch" aria-checked="false">[ Follow my clock ]</button></div></div>
-  <label class="ip-row" data-k="brightness"><span class="ip-l mono" id="lp-brightness-l">Brightness</span><input type="range" id="lp-brightness" step="0.05"><span class="ip-v mono" id="lp-brightness-v"></span></label>
-  <div class="ip-row" data-k="side"><span class="ip-l mono">Side</span><div class="ip-seg" role="radiogroup" aria-label="Side"><button type="button" class="mono-btn" data-side="-1" role="radio">[ Left ]</button><button type="button" class="mono-btn" data-side="1" role="radio">[ Right ]</button></div></div>
-  <label class="ip-row" data-k="liveliness"><span class="ip-l mono" id="lp-liveliness-l">Liveliness</span><input type="range" id="lp-liveliness" step="0.05"><span class="ip-v mono" id="lp-liveliness-v"></span></label>
-  <div class="lp-act lp-candle-off">
-    <span class="mono dim">Light it for</span>
-    <div class="cp-times">
-      <button type="button" class="mono-btn" data-min="10">[ 10 MIN ]</button>
-      <button type="button" class="mono-btn" data-min="15">[ 15 ]</button>
-      <button type="button" class="mono-btn" data-min="25">[ 25 ]</button>
-      <button type="button" class="mono-btn" data-min="45">[ 45 ]</button>
-    </div>
-  </div>
-  <div class="lp-act lp-candle-on" hidden>
-    <span class="mono" id="lp-left">[ 25:00 LEFT ]</span>
-    <div class="cp-times">
-      <button type="button" class="mono-btn" data-act="more">[ +5 MIN ]</button>
-      <button type="button" class="mono-btn" data-act="snuff">[ PUT IT OUT ]</button>
-    </div>
-  </div>
-  <div class="lp-act lp-room" hidden>
-    <button type="button" class="mono-btn" id="lp-toggle" role="switch" aria-checked="false">[ SWITCH ON ]</button>
-  </div>
-</div>
+<div class="pop" id="ink-pop" aria-label="Tool" hidden></div>
 
-<div id="ink-pop" hidden aria-label="Tool settings">
-  <div class="ip-head"><span class="mono" id="ip-title">[ PEN ]</span><button type="button" class="mono-btn" id="ip-done">[ DONE ]</button></div>
-  <canvas id="ip-preview" aria-hidden="true"></canvas>
-  <div class="ip-row" data-k="color"><span class="ip-l mono">Colour</span><div class="ip-colors" id="ip-colors" role="radiogroup" aria-label="Colour"></div></div>
-  <div class="ip-row" data-k="grade"><span class="ip-l mono">Lead</span><div class="ip-seg" role="radiogroup" aria-label="Lead"><button type="button" class="mono-btn" data-grade="2H" role="radio">[ 2H ]</button><button type="button" class="mono-btn" data-grade="HB" role="radio">[ HB ]</button><button type="button" class="mono-btn" data-grade="2B" role="radio">[ 2B ]</button><button type="button" class="mono-btn" data-grade="4B" role="radio">[ 4B ]</button></div></div>
-  <label class="ip-row" data-k="size"><span class="ip-l mono">Thickness</span><input type="range" id="ip-size" step="0.05"><span class="ip-v mono" id="ip-size-v"></span></label>
-  <label class="ip-row" data-k="pressure"><span class="ip-l mono">Pressure</span><input type="range" id="ip-pressure" min="0" max="1" step="0.05"><span class="ip-v mono" id="ip-pressure-v"></span></label>
-  <label class="ip-row" data-k="opacity"><span class="ip-l mono">Ink</span><input type="range" id="ip-opacity" step="0.05"><span class="ip-v mono" id="ip-opacity-v"></span></label>
-  <label class="ip-row" data-k="smooth"><span class="ip-l mono">Steadiness</span><input type="range" id="ip-smooth" min="0" max="1" step="0.05"><span class="ip-v mono" id="ip-smooth-v"></span></label>
-  <div class="ip-row" data-k="tip"><span class="ip-l mono">Tip</span><div class="ip-seg" role="radiogroup" aria-label="Tip"><button type="button" class="mono-btn" data-tip="chisel" role="radio">[ Chisel ]</button><button type="button" class="mono-btn" data-tip="round" role="radio">[ Round ]</button></div></div>
-  <div class="ip-foot"><p class="note" id="ip-note"></p><button type="button" class="mono-btn" id="ip-reset">[ Reset ]</button></div>
-</div>
-
-<footer class="bottom">
-  <button type="button" class="mono-btn now" id="now-btn" aria-label="Library index"><span class="tri">[&#9656;]</span> INDEX</button>
-  <div class="actions">
-    <button type="button" class="mono-btn" id="details-btn">VIEW DETAILS [+]</button>
-  </div>
-</footer>
-
-<aside id="panel" hidden aria-label="Details">
-  <div class="panel-head"><span class="mono" id="panel-kicker">[ DETAILS ]</span><button type="button" class="mono-btn" id="panel-close">[ CLOSE ]</button></div>
+<aside id="panel" hidden>
+  <div class="panel-head"><h2 id="panel-name"></h2><div id="panel-tools"></div><button type="button" class="ib" id="panel-close" data-i="close" data-n="Close"></button></div>
   <div class="panel-body" id="panel-body"></div>
 </aside>
 
-<button type="button" id="flag-tip" hidden><span class="ft-p"></span><span class="ft-h"></span></button>
-<div id="toast" role="status" aria-live="polite"></div>
-<div id="drop" hidden><div>Drop PDFs to add them to the shelf</div></div>
+<button type="button" id="flag-tip" hidden></button>
+<div id="toast" role="status" aria-live="polite"><span></span><i></i></div>
+<div id="drop" hidden><span data-i="plus"></span></div>
 <input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
 <input type="file" id="folder-input" webkitdirectory multiple hidden>
 

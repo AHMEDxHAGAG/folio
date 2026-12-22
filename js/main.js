@@ -4,20 +4,20 @@ import * as THREE from 'three';
 import { Shelf, SHELF_Z } from './shelf.js';
 import { Reader } from './reader.js';
 import { Lighting } from './lighting.js';
-import { Palette } from './palette.js';
+import { Palette, WALLS } from './palette.js';
 import { Stage } from './stage.js';
 import { LampShow } from './lampshow.js';
+import { Titles } from './titles.js';
 import { edgesPicture } from './bookmats.js';
 import { loadBindings, setDefaultBinding } from './binding.js';
 import { restyleBookMaterials } from './book3d.js';
 import { UI } from './ui.js';
-import { Magnifier } from './magnifier.js';
+import { Loupe } from './loupe.js';
 import * as store from './store.js';
 import { importFiles, exportAnnotated, folderShelves, filesFromDrop } from './library.js';
-import { openPdf, samplePaperTone } from './pdfdoc.js';
+import { openPdf, samplePaperTone, TONE_V } from './pdfdoc.js';
 import { GROUPS, ORDERS, layout as arrangeLayout, sortBooks, loadShelves, saveShelves, reconcileShelves, newShelfId, seedManualOrder, orderBetween } from './arrange.js';
 import {
-  makeMarksTexture,
   luminance,
 } from './textures.js';
 import { PaperMaps } from './papermaps.js';
@@ -27,7 +27,6 @@ import { clamp, lerp } from './anim.js';
 const DEG = Math.PI / 180;
 const FOV = 18;
 
-const THEMES = ['light', 'dark', 'color'];
 
 function pref(key, fallback) {
   try {
@@ -96,7 +95,7 @@ class App {
     this.libraryPaper = loadLibraryPaper(); // the paper of every book that hasn't one of its own
     this.livingWear = loadLivingWear(); // books wear as you read them (an option in Settings)
     this.handledCache = new WeakMap();
-    this.theme = pref('theme', 'light');
+    this.theme = WALLS.some((w) => w.key === pref('theme', 'light')) ? pref('theme', 'light') : 'light';
     this.dirty = 3;
     this.lastT = performance.now() / 1000;
     this.pending = null;
@@ -108,10 +107,11 @@ class App {
   async init() {
     // canvas text needs the faces loaded before any spine / cover is drawn
     await Promise.all([
-      document.fonts.load('400 40px "Instrument Serif"'),
-      document.fonts.load('italic 400 40px "Instrument Serif"'),
-      document.fonts.load('400 20px "IBM Plex Mono"'),
-      document.fonts.load('500 20px "Inter"'),
+      document.fonts.load('400 40px "Folio Serif"'),
+      document.fonts.load('italic 400 40px "Folio Serif"'),
+      document.fonts.load('400 40px "Folio Caps"'),
+      document.fonts.load('400 40px "Folio Display"'),
+      document.fonts.load('italic 400 40px "Folio Display"'),
     ]).catch(() => {});
     await retryFailedFonts();
 
@@ -121,8 +121,7 @@ class App {
     this.shelf = new Shelf(this);
     this.reader = new Reader(this);
     this.lighting = new Lighting(this);
-    this.ui.setLightIcon(this.lighting.choice);
-    this.magnifier = new Magnifier();
+    this.magnifier = new Loupe();
     this.shelf.onSelect = (e) => this.onSelect(e);
     this.setTheme(null, true);
     this.ui.setSortLabel(this.arrangeLabel());
@@ -174,12 +173,13 @@ class App {
     scene.add(this.stage.mesh);
     this.lamps = new LampShow(this); // the candle and the lamps
     scene.add(this.lamps.group);
+    this.titles = new Titles(this); // the titles, in a row behind the books
+    scene.add(this.titles.group);
 
     // shared textures / materials
     const redraw = () => this.invalidate();
     // (a paper's picture loads when a book opens, or once you rest on a book on the shelf: onSelect)
     const paper = new PaperMaps(this.renderer, { aniso: this.maxAniso, changed: redraw, relief: reliefOf });
-    paper.marks = makeMarksTexture(); // foxing, soil, a deckled edge (paper.js)
     loadBindings(this.renderer, redraw); // cloth and leather
     this.shared = { paper, edges: edgesPicture(this.maxAniso, redraw) };
   }
@@ -213,8 +213,9 @@ class App {
     this.camera.updateProjectionMatrix();
     if (this.stage) this.stage.stale = true;
     this.magnifier && this.magnifier.setSize(w, h, this.renderer.getPixelRatio(), this.renderer.capabilities.maxTextureSize);
-    if (this.ui) this.ui.measureTitles();
+    this.titles.layout();
     if (this.reader) this.reader.resize();
+    if (this.ui) this.ui.placePop();
     this.invalidate();
   }
 
@@ -247,15 +248,14 @@ class App {
     }
     this.arrange(selectId, { animate });
     this.ui.setCount(this.metas.length);
-    if (!this.metas.length) this.ui.setNow(null);
     this.invalidate();
     this.backfillPaperTone();
   }
 
   /**
-   * Books added before their pages' paper was measured on import (library.js) showed a white page block, even
-   * a scan of yellowed leaves, until first opened: measure them in the background, one at a time, never while
-   * a book is being read (its own pages come first) and not the very large files (they get it when opened).
+   * The colour of a book's pages (a scan's yellowed leaves), for its page block on the shelf: measured in the background
+   * after it was added, one book at a time, never while one is being read (its own pages come first) and not the very
+   * large files (they get it when opened).
    */
   async backfillPaperTone() {
     if (this.toneBusy) return;
@@ -279,6 +279,7 @@ class App {
           const cur = this.metas.find((x) => x.id === m.id);
           if (!tone || !cur || cur.pageTone) continue;
           cur.pageTone = tone;
+          cur.toneV = TONE_V;
           await store.putBook(cur);
           const e = this.shelf.all.get(cur.id);
           if (e) {
@@ -356,7 +357,7 @@ class App {
   arrange(selectId = null, { animate = false } = {}) {
     const L = arrangeLayout(this.metas, { group: this.group, order: this.sort, reverse: this.reverse, shelves: this.shelves, marks: this.marks });
     this.shelf.setLayout(L, selectId, { animate });
-    this.ui.setTitles(this.shelf.entries.map((e) => e.meta));
+    this.titles.set(this.shelf.entries.map((e) => e.meta));
     this.ui.setSortLabel(this.arrangeLabel());
   }
 
@@ -581,7 +582,7 @@ class App {
   }
 
   onRowChange(row) {
-    this.ui.setTitles(row.entries.map((e) => e.meta));
+    this.titles.set(row.entries.map((e) => e.meta));
     this.ui.setShelfName && this.ui.setShelfName(this.shelf.mode === 'case' ? row.label : null);
   }
 
@@ -602,7 +603,6 @@ class App {
     clearTimeout(this.paperPrepT);
     const type = this.paperFor(entry.meta).type;
     this.paperPrepT = setTimeout(() => this.shared.paper.prepare(type), 2500);
-    this.ui.setNow(entry.meta);
     if (this.theme === 'color') this.setTheme(entry.look);
   }
 
@@ -613,10 +613,10 @@ class App {
     this.invalidate();
   }
 
-  cycleTheme() {
-    const i = THEMES.indexOf(this.theme);
-    this.theme = THEMES[(i + 1) % THEMES.length];
-    setPref('theme', this.theme);
+  /** The wall: plaster ('light'), black ('dark'), or the colour of the book you are at ('color'). */
+  setWall(theme) {
+    this.theme = theme;
+    setPref('theme', theme);
     const e = this.shelf.entries[this.shelf.selected];
     this.setTheme(this.reader.isOpen ? this.reader.entry.look : e && e.look);
     this.shelf.setPlank(this.plank, this.theme === 'dark');
@@ -689,8 +689,7 @@ class App {
     await store.putBook(meta);
     if (retexture) {
       this.shelf.refreshEntry(meta);
-      this.ui.setTitles(this.shelf.entries.map((e) => e.meta));
-      this.ui.setNow(meta);
+      this.titles.set(this.shelf.entries.map((e) => e.meta));
     }
     this.invalidate();
   }
@@ -771,7 +770,7 @@ class App {
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 20000);
       }
-      this.ui.toast(`Exported · ${count} mark${count === 1 ? '' : 's'}`);
+      this.ui.toast(count ? `Exported with ${count} mark${count === 1 ? '' : 's'}` : 'Exported');
     } catch (err) {
       console.error(err);
       this.ui.toast('Export failed: ' + (err.message || err));
@@ -838,7 +837,7 @@ class App {
         const res = await importFiles(
           g.files,
           this.metas,
-          (i, n, fname) => this.ui.toast(`${done + i + 1} / ${total} — ${fname}`, 60000),
+          (i, n, fname) => this.ui.toast(fname, 60000, (done + i + 0.5) / total),
           {
             shelf: s.id,
             shelfName: s.name,
@@ -872,11 +871,11 @@ class App {
       if (report.added || report.moved) {
         const n = report.added + report.moved;
         const secs = new Set(this.metas.filter((m) => report.shelves.some((x) => x.id === m.shelf) && m.section).map((m) => m.shelf + '|' + m.section)).size;
-        parts.push(`${shelfNames} +${n}${secs ? ` · ${secs} §` : ''}`);
-      } else parts.push(`${shelfNames} +0`);
+        parts.push(`${n} added to ${shelfNames}${secs ? ` in ${secs} section${secs === 1 ? '' : 's'}` : ''}`);
+      } else parts.push(`Nothing new for ${shelfNames}`);
       if (report.skipped) parts.push(`${report.skipped} already here`);
       if (report.failed) parts.push(`${report.failed} unreadable`);
-      this.ui.toast(parts.join(' · '), 4200);
+      this.ui.toast(parts.join(', '), 4200);
       clearTimeout(this.importT);
       this.importT = 0;
       if (reading) this.libraryDirty = true;
@@ -918,14 +917,14 @@ class App {
       const res = await importFiles(
         files,
         this.metas,
-        (i, n, name) => this.ui.toast(n > 1 ? `${i + 1} / ${n} — ${name}` : name, 60000),
+        (i, n, name) => this.ui.toast(name, 60000, (i + 0.5) / n),
         { shelf: s ? s.id : null, shelfName: s ? s.name : null, order: this.sort === 'manual' ? Math.max(0, ...this.metas.map((m) => m.order || 0)) + 1024 : null },
       );
       const parts = [];
-      if (res.added.length) parts.push(`+${res.added.length}`);
+      if (res.added.length) parts.push(`${res.added.length} added`);
       if (res.skipped.length) parts.push(`${res.skipped.length} already here`);
       if (res.failed.length) parts.push(`${res.failed.length} unreadable`);
-      this.ui.toast(parts.join(' · ') || '+0');
+      this.ui.toast(parts.join(', ') || 'Nothing new');
       if (res.added.length && !this.reader.isOpen) {
         this.metas = await store.listBooks();
         await this.loadLibrary(res.added[res.added.length - 1].id);
@@ -940,8 +939,9 @@ class App {
 
   toggleMagnifier() {
     this.magnifier.enabled = !this.magnifier.enabled;
-    if (this.magnifier.enabled) this.magnifier.point(this.width / 2, this.height / 2, this.width, this.height);
+    if (this.magnifier.enabled) this.magnifier.point(this.width / 2, this.height / 2, true);
     this.ui.setMagnifier(this.magnifier.enabled);
+    this.reader.onZoomSettled(); // (finer pages for it to look at)
     this.invalidate();
   }
 
@@ -1026,15 +1026,14 @@ class App {
     }
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     if (this.ui.panelMode && e.pointerType !== 'mouse') this.ui.closePanel();
-    if (this.reader.isOpen) this.ui.closePopovers();
-    else {
-      this.ui.toggleLightPop(false);
-      this.ui.toggleArrangePop(false);
-      this.ui.toggleAddMenu(false);
-    }
+    // a touch beside a popover closes it, and does nothing else (but a pen that comes down writes at once)
+    if (this.ui.closePopovers() && !(this.reader.isOpen && this.reader.tool)) return;
     if (this.magnifier.enabled && this.reader.isOpen && e.pointerType === 'touch' && !this.reader.tool) {
-      this.lens = { id: e.pointerId };
-      this.magnifier.point(e.clientX, e.clientY - 70, this.width, this.height);
+      // take hold of it where the finger is; anywhere else, it comes to the finger
+      const m = this.magnifier;
+      const on = m.holds(e.clientX, e.clientY);
+      this.lens = { id: e.pointerId, dx: on ? m.target.x - e.clientX : 0, dy: on ? m.target.y - e.clientY : -70 };
+      m.point(e.clientX + this.lens.dx, e.clientY + this.lens.dy);
       this.invalidate();
       return;
     }
@@ -1061,12 +1060,12 @@ class App {
     if (this.reader.isOpen && e.pointerType === 'mouse' && !e.buttons && (e.clientY < 80 || e.clientY > this.height - 110)) this.ui.pokeChrome();
     if (this.magnifier.enabled && this.reader.isOpen) {
       if (this.lens && this.lens.id === e.pointerId) {
-        this.magnifier.point(e.clientX, e.clientY - 70, this.width, this.height);
+        this.magnifier.point(e.clientX + this.lens.dx, e.clientY + this.lens.dy);
         this.invalidate();
         return;
       }
       if (e.pointerType === 'mouse') {
-        this.magnifier.point(e.clientX, e.clientY, this.width, this.height);
+        this.magnifier.point(e.clientX, e.clientY);
         this.invalidate();
       }
     }
@@ -1175,7 +1174,7 @@ class App {
       changed = [res.entry.meta];
     }
     if (newSection && !changed.includes(meta)) changed.push(meta);
-    this.ui.setTitles(this.shelf.entries.map((x) => x.meta));
+    this.titles.set(this.shelf.entries.map((x) => x.meta));
     if (newSection) {
       // a section may have emptied: stand the shelf again from the books
       this.arrange(meta.id, { animate: true });
@@ -1210,37 +1209,13 @@ class App {
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (this.reader.isOpen && !['ArrowLeft', 'ArrowRight', ' ', 'PageUp', 'PageDown'].includes(e.key)) this.ui.pokeChrome();
-    if (e.key === 'Escape' && !document.getElementById('add-menu').hidden) {
-      this.ui.toggleAddMenu(false);
-      return;
-    }
-    if (e.key === 'Escape' && this.peek) {
-      this.clearPeek();
-      return;
-    }
-    if (e.key === 'Escape' && !document.getElementById('goto').hidden) {
-      this.ui.toggleGoto(false);
-      return;
-    }
-    if (e.key === 'Escape' && !document.getElementById('arrange-pop').hidden) {
-      this.ui.toggleArrangePop(false);
-      return;
-    }
-    if (e.key === 'Escape' && !document.getElementById('light-pop').hidden) {
-      this.ui.toggleLightPop(false);
-      return;
-    }
-    if (e.key === 'Escape' && !document.getElementById('ink-pop').hidden) {
-      this.ui.toggleInkPop(false);
-      return;
+    if (e.key === 'Escape') {
+      if (this.ui.escape()) return;
+      if (this.peek) return this.clearPeek();
     }
     if (e.key === 'l' || (e.key === 'c' && this.reader.isOpen)) {
       this.ui.toggleLightPop();
       e.preventDefault();
-      return;
-    }
-    if (e.key === 'Escape' && this.ui.panelMode) {
-      this.ui.closePanel();
       return;
     }
     if (this.reader.isOpen) {
@@ -1343,8 +1318,7 @@ class App {
       }
     }
 
-    // titles follow the shelf
-    this.ui.updateTitles(this.shelf.p, this.shelf.selected);
+    if (this.titles.update(dt, this.shelf.p)) busy = true;
     if (this.peek) this.placePeek();
 
     // camera: zoom/pan while reading
@@ -1370,8 +1344,12 @@ class App {
       this.lamps.update();
       this.reader.beforeRender(this.renderer, cam);
       this.stage.render(this.renderer, cam);
-      if (this.magnifier.enabled && this.reader.isOpen) this.magnifier.render(this.renderer, this.scene, cam);
-      else this.renderer.render(this.scene, cam);
+      // The page's background is drawn here too, so that every pixel leaves this canvas finished. (A clear canvas over the
+      // page would have to ask the browser to add light to it, and not every browser does: some cut it off.)
+      this.renderer.setClearColor(this.palette.bg, 1);
+      this.renderer.render(this.scene, cam);
+      this.renderer.setClearColor(0x000000, 0);
+      if (this.magnifier.enabled && this.reader.isOpen) this.magnifier.render(this.renderer, this.scene, cam, this.stage.uniforms.under.value, this.reader.model.group.position.z);
     }
   }
 }

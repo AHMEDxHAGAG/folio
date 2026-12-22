@@ -135,7 +135,7 @@ export class Gestures {
           this.ink.begin(hit.page, this.tool, hit.u, hit.v, penPressure(e), penTilt(e));
           this.drawing = { mode: 'ink', leaf: hit.leaf, front: hit.front, page: hit.page, pen, id: e.pointerId };
         }
-        this.app.ui.closePopovers();
+        this.app.ui.writing();
         this.app.invalidate();
         return;
       }
@@ -373,25 +373,22 @@ export class Gestures {
     if (this.tool || this.flights.length || this.fan || this.zoomTarget > 1.05) {
       h.target = 0;
     } else {
-      const hit = this.hitPage(x, y);
+      // where it is over the page (the raised leaf itself is in the way: by its place over the book)
+      const bp = this.bookPoint(x, y);
+      const side = bp && bp.x < 0 ? -1 : 1;
+      const u = bp && Math.abs(bp.y) < this.d.Hp / 2 ? (bp.x * side) / this.d.Wp : 0;
+      const k = side > 0 ? this.s : this.s - 1;
       // (once raised, the edge stays up until the mouse is well off it)
-      if (hit && hit.uvx > (h.target > 0 ? 0.76 : 0.84)) {
-        h.side = hit.front ? 1 : -1;
+      if (k >= 0 && k < this.d.leaves && u > (h.target > 0 && h.side === side ? 0.8 : 0.84) && u < 1.02) {
+        const gv = bp.y / this.d.Hp;
+        if (h.side !== side || h.amount === 0) {
+          h.su = u;
+          h.sv = gv;
+        }
+        h.side = side;
         h.target = 1;
-        h.x = x;
-        h.y = y;
-        h.gu = hit.uvx;
-        h.gv = hit.uvy;
-      } else if (h.target > 0 && this.lifted) {
-        // over the raised leaf itself
-        const bp = this.bookPoint(x, y, (h.side > 0 ? this.env.R.h : this.env.L.h) + 0.4);
-        const u = bp ? (bp.x * h.side) / this.d.Wp : 0;
-        if (u > 0.76 && u < 1.04 && Math.abs(bp.y) < this.d.Hp / 2) {
-          h.x = x;
-          h.y = y;
-          h.gu = u;
-          h.gv = bp.y / this.d.Hp + 0.5;
-        } else h.target = 0;
+        h.gu = Math.min(1, u);
+        h.gv = gv;
       } else h.target = 0;
     }
     this.app.canvas.style.cursor = this.tool ? 'crosshair' : h.target > 0 ? 'grab' : 'default';

@@ -43,7 +43,7 @@ function defaults() {
   return { choice: 'candle', room: null, settings: s };
 }
 
-export const BEAM = 78; // a window's patch of light (cm)
+export const BEAM = 66; // a window's patch of light (cm)
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _d = new THREE.Vector3();
@@ -205,7 +205,7 @@ export class Lighting {
     const L = LIGHTS.candle;
     const pp = `${pages} page${pages === 1 ? '' : 's'}`;
     const mins = `${Math.max(1, minutes)} min`;
-    this.app.ui.toast(`${reason === 'done' ? L.ended : L.out} · ${mins} · ${pp}`, reason === 'done' ? 4200 : 3000);
+    this.app.ui.toast(`${reason === 'done' ? L.ended : L.out}: ${mins}, ${pp}`, reason === 'done' ? 4200 : 3000);
     this.app.ui.syncLight(this);
   }
 
@@ -281,6 +281,8 @@ export class Lighting {
         const down = (g) => g.aim(s, side, _x).transformDirection(g.M);
         s.cone.dir.copy(down(F[0] || F[1]));
         if (F[0] && F[1]) s.cone.dir.lerp(_d.copy(down(F[1])), e).normalize();
+        s.cone.out = lerp(s.cone.shelf[0], s.cone.table[0], e);
+        s.cone.in = lerp(s.cone.shelf[1], s.cone.table[1], e);
       }
       if (s.beam) {
         // its patch of light lies across the middle, square to where it comes from
@@ -372,6 +374,12 @@ export class Lighting {
       const k = s.power * lerp(s.shelfK, 1, e1) * (s.scale * (s.far || 1)) ** 2;
       C.set(s.color.r * k, s.color.g * k, s.color.b * k);
     });
+    // (the ground's light is worked out for the levels there are, and for the lamps that burn)
+    const now = [R.dome.value.y, R.key.value.y, R.flameC.value[0].x > 0 ? 1 : 0, R.flameC.value[1].x > 0 ? 1 : 0];
+    if (!this.laid || now.some((v, i) => Math.abs(v - this.laid[i]) > 0.0015)) {
+      this.laid = now;
+      moved = true;
+    }
     if (moved && this.app.stage) this.app.stage.stale = true;
     const one = slots[1];
     if (one && one.cone) {

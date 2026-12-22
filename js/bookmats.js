@@ -7,7 +7,7 @@ import { ROWS } from './lightfield.js';
 import { LEAF_GLSL, SHADE_GLSL } from './airleaf.js';
 import { roomUniforms, ROOM_GLSL } from './room.js';
 import { FAR_CM, NEAR_CM } from './papermaps.js';
-import { PAST_RIMS_GLSL, roomLight } from './roomlight.js';
+import { LAMP_GLSL, PAST_RIMS_GLSL, roomLight } from './roomlight.js';
 
 // Day on a flat open page gives the paper exactly the tone it has always had in Folio.
 const EXPO = 'vec3(1.081, 1.061, 1.056)';
@@ -87,11 +87,14 @@ export const lightUniforms = {
   keyDir: { value: new THREE.Vector3(-0.6, 0.42, 0.72).normalize() },
   keyE: { value: new THREE.Vector3(0.7, 0.7, 0.7) }, // what the window gives a sheet facing it, by day
   keyTone: { value: new THREE.Vector3(1, 1, 1) }, // the window's colour, green 1
+  keyNear: { value: 0.013 }, // … and how near it is: so much more of its light a centimetre closer to it
   openDay: { value: new THREE.Vector2(0.5, 0.5) }, // the room and the window on a flat table, by day
   tD: { value: dark }, // the leaves in the air: light in the pockets between them (airleaf.js)
   tShade: { value: dark }, // … and their shadow
   shadeAt: { value: new THREE.Vector4(24, 17, 0, 0) },
   shadeLevel: { value: 0 },
+  shadeK: { value: new THREE.Vector3(0.85, 0.62, 0.62) },
+  alone: { value: 1 },
   shadeP0: { value: null }, // (flameP0 and flameP1)
   shadeP1: { value: null },
   eye: { value: new THREE.Vector3(0, 0, 100) }, // the camera, in the book's frame
@@ -118,6 +121,13 @@ float beamAt(vec3 p) {
 float shadeAtLamp(vec3 p) {
   return smoothstep(lampCone.x, lampCone.y, dot(normalize(p - flameP1.xyz), lampDir));
 }
+${LAMP_GLSL}
+uniform vec3 keyDir;
+uniform float keyNear;
+// the window is not far off: nearer to it there is a little more of its light
+float nearer(vec3 p) { return clamp(1.0 + keyNear * dot(p, keyDir), 0.6, 1.3); }
+// what the two flames give together, as the eye takes it (a window's light it takes as it is)
+vec3 bothLamps(vec3 a, vec3 b) { return beamOn > 0.5 ? folioLamp(a) + b : folioLamp(a + b); }
 `;
 
 const VERT_LIT = /* glsl */ `
@@ -137,7 +147,7 @@ uniform vec3 flame0;
 uniform vec3 flame1;
 ${BEAM_GLSL}
 vec3 litBy(vec3 s) {
-  return vE * domeK + vF.z * s.x * keyTone * keyK + vF.x * s.y * flame0 + vF.y * s.z * beamAt(vP) * flame1;
+  return vE * domeK + vF.z * s.x * nearer(vP) * keyTone * keyK + bothLamps(vF.x * s.y * flame0, vF.y * s.z * beamAt(vP) * flame1);
 }
 vec3 litE() {
   return litBy(leafShade(vP));
@@ -181,7 +191,7 @@ export function paperUniforms(paper) {
       paperNear: { value: paper.near.texture }, // the fibres' relief (papermaps.js)
       paperFar: { value: paper.far.texture }, // the broader relief, how thick the pulp lies, flecks
       paperCockle: { value: paper.cockle.texture }, // the sheet's slow waves
-      paperMarks: { value: paper.marks }, // foxing spots, soil blotches, a ragged line (textures.makeMarksTexture)
+      paperMarks: { value: paper.age.texture }, // foxing, grime, a ragged line
       paperTint: { value: new THREE.Color(0xe9e8e4) },
       paperRough: { value: 0.86 },
       pagePaper: { value: new THREE.Color(1, 1, 1) }, // a scan's own paper colour: what shows through is its ink, not that
@@ -192,7 +202,11 @@ export function paperUniforms(paper) {
       cloudK: { value: 0.4 }, // how much thicker the pulp lies at the most than at the least
       grainK: { value: 0.05 }, // fibres on top catch more light than the pits between them
       inkK: { value: 0.3 }, // the pits take less ink
-      inkLeast: { value: 0.02 }, // and the blackest ink still gives back this much
+      // the print (paper.js, `ink`): how far light runs sideways in the paper (cm), how much of it does, how raggedly
+      // the ink runs along the fibres (cm), how deep the letters are pressed in (cm)
+      printK: { value: new THREE.Vector4(0.014, 0.6, 0.004, 0) },
+      // … what its black gives back, how much of the pits it misses, how unevenly it lies, how much it shines
+      inkBlack: { value: new THREE.Vector4(0.045, 0.2, 0.3, 0.3) },
       cockleK: { value: 0.04 }, // slope of the sheet's slow waviness
       glossMottle: { value: 0 }, // coated paper: glossier on the coating's peaks, duller in its hollows
       ageTone: { value: 0 }, // toning in from the head, tail and fore-edge
@@ -224,6 +238,7 @@ export { blankWhite };
  * A page. `air`: the leaf is off the stack, both its faces show, each in its own light and lit through from behind;
  * otherwise it lies on the block, in the light worked out for the open book (lightfield.js). What makes it read as
  * paper rather than a screen:
+ *  - the print is ink on it, not black light: see `printed`;
  *  - show-through: the other side's print, mirrored, a hair soft and never quite in register;
  *  - light through the sheet, filtered by both prints and the pulp's cloudiness;
  *  - the surface: fibres and tooth, simulated (tools/textures/paper.py) and a slow cockle, picked out by
@@ -280,7 +295,8 @@ uniform vec2 reliefK;
 uniform float cloudK;
 uniform float grainK;
 uniform float inkK;
-uniform float inkLeast;
+uniform vec4 printK;
+uniform vec4 inkBlack;
 uniform float cockleK;
 uniform float glossMottle;
 uniform float ageTone;
@@ -300,7 +316,6 @@ uniform vec3 keyK;
 uniform vec3 flame0;
 uniform vec3 flame1;
 uniform vec4 flameP0;
-uniform vec3 keyDir;
 uniform vec3 keyE;
 uniform vec3 eye;
 uniform mat3 toWorld;
@@ -318,15 +333,21 @@ vec3 restLight(float sd, out vec3 V, out float open) {
   vec2 at = restAt(sd);
   vec4 e = texture2D(tE, at);
   vec4 k = texture2D(tK, at);
+  vec2 off = vec2(0.0);
 #ifdef AIR
   vec4 d = pocketRest(chart + (gl_FrontFacing ? 0.0 : 1.0), vLc); // (its own light, not that of the page it covers)
 #else
-  vec4 d = pocketLight(sd, pageCoarse(vLm.x, vUv.y));
+  vec4 d = pocketLight(sd, pageCoarse(vLm.x, vUv.y), off);
 #endif
+#ifdef AIR
+  // (a leaf lies in the shade of others, not in its own)
+  vec3 s = alone > 0.5 ? vec3(1.0) : 1.0 - (1.0 - pocketSees(chart + (gl_FrontFacing ? 0.0 : 1.0), vLc)) * shadeK;
+#else
   vec3 s = leafShade(vP);
+#endif
   V = texture2D(tV, at).xyz;
   open = min(d.a, 0.4 + 0.6 * s.x);
-  return e.rgb * domeK * d.a + d.rgb + k.rgb * keyK * s.x + e.a * flame0 * s.y + k.a * flame1 * s.z * beamAt(vP);
+  return e.rgb * domeK * d.a + d.rgb + k.rgb * keyK * (s.x * nearer(vP)) + bothLamps((e.a * s.y + off.x) * flame0, (k.a * s.z * beamAt(vP) + off.y) * flame1);
 }
 // a broad light: no hard edge where a surface turns away from it
 float broad(float c) {
@@ -340,10 +361,61 @@ vec3 flameOn(vec4 P, vec3 col, vec3 n, float sees) {
 }
 // what a leaf in the air gets on the face with normal n (n0 without the paper's relief)
 vec3 airLight(float ch, vec3 n, vec3 n0) {
-  vec4 d = pocketLight(ch, vLc);
+  vec2 off;
+  vec4 d = pocketLight(ch, vLc, off);
   vec3 w = pocketSees(ch, vLc);
   vec3 e = d.rgb * (1.0 + 0.45 * dot(n - n0, keyDir));
-  return e + keyE * keyK * broad(dot(n, keyDir)) * w.x + flameOn(flameP0, flame0, n, w.y) + flameOn(flameP1, flame1, n, w.z) * shadeAtLamp(vP) * beamAt(vP);
+  return e + keyE * keyK * (broad(dot(n, keyDir)) * w.x * nearer(vP)) + bothLamps(flameOn(flameP0, flame0, n, w.y) + off.x * flame0, flameOn(flameP1, flame1, n, w.z) * shadeAtLamp(vP) * beamAt(vP) + off.y * flame1);
+}
+// The print at uv, as ink on this paper: how much of the paper's light it lets back (0 … 1). press: which way the paper
+// slopes where the letters are pressed into it.
+//  - Light goes into paper beside a letter and comes out up to a fifth of a millimetre further on, and some of it
+//    ends under the ink: round every letter the paper is a little darker (Yule and Nielsen's optical dot gain). An
+//    even grey stays as it is.
+//  - Ink runs along the fibres, lies thicker here and thinner there, and misses the deepest pits.
+vec3 printed(sampler2D map, vec2 uv, vec3 fibres, float pulp, out vec2 press) {
+  vec2 px = vec2(textureSize(map, 0));
+  vec2 dx = dFdx(uv) * px, dy = dFdy(uv) * px;
+  float tex = pageSize.y / px.y; // cm
+  float fine = 0.5 * log2(max(dot(dx, dx), dot(dy, dy)));
+  float lod = max(log2(printK.x / tex), fine);
+  vec3 m = max(texture2D(map, uv).rgb, vec3(0.0)) / pagePaper;
+  float r = max(max(printK.x, 0.6 * tex * exp2(fine)), 1e-4); // cm
+  vec2 e = r / pageSize;
+  vec3 a = textureLod(map, uv + vec2(e.x, 0.0), lod).rgb / pagePaper;
+  vec3 b = textureLod(map, uv - vec2(e.x, 0.0), lod).rgb / pagePaper;
+  vec3 c = textureLod(map, uv + vec2(0.0, e.y), lod).rgb / pagePaper;
+  vec3 d = textureLod(map, uv - vec2(0.0, e.y), lod).rgb / pagePaper;
+  press = -printK.w / (2.0 * r) * vec2(a.g - b.g, c.g - d.g);
+  // (of the light coming out here, a share went in a little way off: as much of it as isn't under ink there, against
+  // the clearest spot around)
+  vec3 clear = max(max(max(a, b), max(c, d)), max(m, vec3(0.001)));
+  m *= 1.0 - printK.y * (1.0 - 0.25 * (a + b + c + d) / clear);
+  float lay = 4.0 * (pulp + fibres.b - 1.0); // how thick the ink is here (about −1 … 1)
+  m = pow(m, vec3(1.0 + inkK * (fibres.b - 0.5) + 0.25 * inkBlack.z * lay));
+  float least = inkBlack.x * exp(-inkBlack.z * lay) + inkBlack.y * smoothstep(0.34, 0.2, fibres.b);
+  return least + (1.0 - least) * m;
+}
+// What was written at uv, as this paper takes it: its colour, and how much of it there is.
+//  - A pencil's lead stays on the fibres that stand up and misses the pits: the layer says how much of the paper it
+//    touches, the fibres which.
+//  - Ink from a pen fills the pits, lies thicker here than there and creeps a little along the fibres at its edge.
+//  - A highlighter's dye soaks in, a little unevenly, and dries darker at its edge.
+vec4 written(sampler2D map, vec2 uv, vec3 fibres, float pulp, float seen) {
+  vec4 a = texture2D(map, uv + (fibres.xy - 0.5) * (0.0015 + 0.009 * inkK) / pageSize);
+  vec2 up1 = dFdx(uv) * dFdx(a.a) + dFdy(uv) * dFdy(a.a); // toward the middle of the stroke
+  if (a.a < 0.004) return a;
+  vec2 px = vec2(textureSize(map, 0));
+  float core = max(a.a, textureLod(map, uv + up1 * 2.4 / (px * max(1e-9, length(up1))), 0.0).a);
+  float lay = 2.0 * (pulp + fibres.b - 1.0);
+  float edge = a.a - textureLod(map, uv, log2(max(1.0, 0.045 * px.y / pageSize.y))).a;
+  float dye = smoothstep(0.2, 0.38, dot(a.rgb, vec3(0.2126, 0.7152, 0.0722)));
+  float up = clamp(0.5 + 2.7 * (fibres.b - 0.5) + 0.5 * (pulp - 0.5), 0.0, 1.0);
+  float soft = mix(0.66, 0.16, a.a);
+  float dry = seen * (1.0 - smoothstep(0.88, 0.94, core)); // (lead never lies as thick as ink)
+  float lead = mix(a.a * (1.0 + 0.035 * lay), smoothstep(1.0 - a.a - soft, 1.0 - a.a + soft, up), 0.8 * dry);
+  float soaked = a.a * (1.0 + 0.3 * edge + 0.15 * lay);
+  return vec4(a.rgb, clamp(mix(lead, soaked, dye), 0.0, 1.0));
 }
 void main() {
 #ifdef AIR
@@ -380,8 +452,18 @@ void main() {
   float regX = front ? ouv.x : puv.x;
   float reg = 0.004 + 0.004 * paperSeed.x + (regX - 0.5) * (paperSeed.y - 0.5) * 0.006;
   vec2 sUv = ouv + vec2(0.0, front ? reg : -reg);
-  vec3 pg = front ? texture2D(mapFront, puv).rgb : texture2D(mapBack, puv).rgb;
-  vec4 ink = front ? texture2D(inkFront, puv) : texture2D(inkBack, puv);
+  vec2 along = (fibres.xy - 0.5) * 2.0 * printK.z / pageSize;
+  vec2 press;
+  vec3 pg;
+  if (front) pg = printed(mapFront, puv + along, fibres, pulp.b, press);
+  else {
+    pg = printed(mapBack, puv + vec2(-along.x, along.y), fibres, pulp.b, press);
+    press.x = -press.x;
+  }
+  float inked = 1.0 - dot(pg, vec3(0.2126, 0.7152, 0.0722));
+  pg *= pagePaper;
+  float seen = smoothstep(0.032, 0.016, length(fwidth(pcm))); // (from far off the fibres can't be told apart)
+  vec4 ink = front ? written(inkFront, puv, fibres, pulp.b, seen) : written(inkBack, puv, vec3(1.0 - fibres.x, fibres.yz), pulp.b, seen);
   vec2 s1 = sUv + vec2(0.0005, 0.0003);
   vec2 s2 = sUv - vec2(0.0004, 0.0005);
   vec3 far = front ? 0.5 * (texture2D(mapBack, s1, 0.6).rgb + texture2D(mapBack, s2, 0.6).rgb) : 0.5 * (texture2D(mapFront, s1, 0.6).rgb + texture2D(mapFront, s2, 0.6).rgb);
@@ -391,11 +473,8 @@ void main() {
   float ghostK = showThrough * thin;
 #ifdef AIR
   // (off the stack more of it shows, with light on the far face)
-  ghostK *= 1.0 + 0.35 * pocketLight(chart + (front ? 1.0 : 0.0), vLc).a * (1.0 - abs(vRest));
+  ghostK *= 1.0 + 0.35 * pocketTile(chart + (front ? 1.0 : 0.0), vLc, 0.0).a * (1.0 - abs(vRest));
 #endif
-  // the ink lies on the fibres' tops and thins in the pits, and the blackest still gives back a little light
-  pg = pagePaper * pow(max(pg / pagePaper, vec3(0.0)), vec3(1.0 + inkK * (fibres.b - 0.5)));
-  pg = inkLeast + (1.0 - inkLeast) * pg;
   vec3 col = pg * mix(vec3(1.0), ghost, ghostK);
   col *= mix(vec3(1.0), ink.rgb, ink.a);
   vec3 sheet = paperTint * leafTint * pulp.a * (1.0 + (fibres.b - 0.5) * grainK);
@@ -408,8 +487,10 @@ void main() {
     float edgeCm = min(pageSize.x - pcm.x, min(pcm.y, pageSize.y - pcm.y)); // to the head, tail or fore-edge
     float band = 1.0 - smoothstep(0.0, 1.2 + 1.8 * mk.g, edgeCm);
     sheet *= mix(vec3(1.0), vec3(0.86, 0.71, 0.5), ageTone * band * band);
-    float fox = smoothstep(0.2, 0.85, mk.r) * foxK * mix(0.4, 1.0, 1.0 - smoothstep(0.0, 4.0, edgeCm));
-    sheet *= mix(vec3(1.0), vec3(0.74, 0.55, 0.38), min(1.0, fox));
+    // foxing: a pale stain, and in it the rusty speck it came from
+    float fox = min(1.0, foxK) * mix(0.4, 1.0, 1.0 - smoothstep(0.0, 4.0, edgeCm));
+    sheet *= mix(vec3(1.0), vec3(0.82, 0.66, 0.44), fox * smoothstep(0.02, 0.45, mk.r));
+    sheet *= mix(vec3(1.0), vec3(0.72, 0.54, 0.4), fox * smoothstep(0.45, 0.85, mk.r));
     // finger soil where pages are turned: the lower outer corner most, the upper a little, and along the fore-edge
     float cLo = length(vec2((pageSize.x - pcm.x) * 0.8, pcm.y));
     float cHi = length(vec2((pageSize.x - pcm.x) * 0.9, pageSize.y - pcm.y));
@@ -435,7 +516,7 @@ void main() {
   }
   sheet *= below;
   vec2 cg = 1.0 - 2.0 * texture2D(paperCockle, pcm / 19.0 + paperSeed.yx).xy;
-  g += (front ? cg : -cg) * cockleK * 0.72;
+  g += (front ? cg : -cg) * cockleK * 0.72 + press;
   col *= sheet;
 
   vec3 N = normalize(vN);
@@ -448,7 +529,7 @@ void main() {
 #ifdef AIR
   float ch = chart + (front ? 0.0 : 1.0);
   vec3 E = airLight(ch, n, n0);
-  open = pocketLight(ch, vLc).a;
+  open = pocketTile(ch, vLc, 0.0).a;
   // where it still lies on the stack (or lies down on the other one), it is in the page's own light
   float wr = abs(vRest);
   float sd = vRest > 0.0 ? 0.0 : 1.0;
@@ -462,18 +543,19 @@ void main() {
   vec3 c = col * folioAdapt(E);
   // light on the far face comes through the sheet, past the print on both sides
   vec3 Eo = airLight(chart + (front ? 1.0 : 0.0), -n0, -n0) * (1.0 - wr);
-  vec3 thru = sheet * pg * far * mix(vec3(1.0), ink.rgb, ink.a) * thin;
+  vec3 thru = sheet * pg * far * mix(vec3(1.0), ink.rgb, ink.a) * mix(1.0, thin, 0.3);
   c += Eo * thru * transmit * (1.0 + laidK * (0.1 * laidT + 0.3 * chainT));
 #else
   vec3 E = restLight(side, V, open);
   float rel = clamp(dot(n, V) / max(0.08, dot(n0, V)), 0.4, 1.7);
   vec3 c = col * folioAdapt(E * rel);
 #endif
-  // a glossy (coated) paper mirrors the room a little; a matte one (book wove) not at all
+  // a glossy (coated) paper mirrors the room a little, a matte one (book wove) not at all; dried ink does, on any
   float roomGloss = smoothstep(0.7, 0.3, paperRough);
-  if (roomGloss > 0.0) {
+  roomGloss = mix(roomGloss, max(roomGloss, inkBlack.w), smoothstep(0.25, 0.85, inked));
+  if (roomGloss > 0.01) {
     vec3 w = normalize(eye - vP);
-    float rough = paperRough * (1.0 - glossMottle * (fibres.b - 0.5) * 1.4) * mix(0.74, 1.0, smoothstep(0.12, 0.6, dot(pg, vec3(0.2126, 0.7152, 0.0722))));
+    float rough = mix(paperRough * (1.0 - glossMottle * (fibres.b - 0.5) * 1.4), min(0.74 * paperRough, 0.5), smoothstep(0.4, 0.88, inked));
     float nv = clamp(dot(n, w), 0.02, 1.0);
     vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     vec2 fab = vec2(-1.04, 1.04) * (min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y) + r.zw;
@@ -528,6 +610,9 @@ void main() {
   // (a block of leaves in the air doesn't stand in its own shadow: jump.js)
   vec3 s = vEdge.z > 3.5 ? vec3(1.0) : leafShade(vP);
   vec3 e = litBy(s);
+  // (light goes in between the leaves and less comes out again: even turned full to the window an edge is darker than a page)
+  float full = dot(e, vec3(0.33, 0.5, 0.17));
+  if (full > 0.76) e *= (0.76 + 0.4 * (full - 0.76)) / full;
   vec3 c = color * l * e;
   if (gilt > 0.0) {
     // gold leaf over the cut edges, burnished: a mirror in which every section and every leaf lies a little
@@ -560,7 +645,6 @@ uniform vec3 color;
 uniform vec3 endColor;
 uniform sampler2D skin;
 uniform float tile;
-uniform vec3 keyDir;
 void main() {
   vec4 s = texture2D(skin, vCloth.xy / tile);
   vec3 N = normalize(vN);
@@ -590,7 +674,6 @@ export function makeBandMaterial({ light = '#ebe3cd', deep = '#4a1d18' }) {
       /* glsl */ `
 uniform vec3 silkA;
 uniform vec3 silkB;
-uniform vec3 keyDir;
 void main() {
   float t = vEdge.x / 0.052 + sin(vEdge.y * 6.2831853) * 0.3; // the turns lean a little round the core
   float bead = fract(t);
@@ -632,6 +715,7 @@ uniform vec3 paint;
 uniform vec3 under;
 uniform float black;
 uniform vec4 dish[2]; // the lamps' feet: where, how wide, how much of them is there
+uniform vec4 lies; // the book on it: from x, to x, half its height, how thick it is
 uniform vec4 swing; // the left half on its way down: where its edge is (out from the gutter, up), half its height, how far from lying
 ${PAST_RIMS_GLSL}
 // What of the light above gets past a cover standing up at a slant from the gutter: a soft shade that draws in and
@@ -643,6 +727,12 @@ float pastCover(vec3 p) {
   float over = 0.05 + clamp(x, 0.0, swing.x) * swing.y / swing.x; // how high it is above this spot
   float d = abs(p.y) - swing.z;
   return 1.0 - hides * 0.5 * (1.0 - d / length(vec2(d, over)));
+}
+// The book's broad soft shade, over and above what is worked out close to it: s, how far it is thrown; b, how soft
+float shadeOf(vec2 p, vec2 s, float b) {
+  vec2 h = vec2(0.5 * (lies.y - lies.x), lies.z);
+  vec2 q = smoothstep(vec2(-b), vec2(b), h - abs(p - s - vec2(0.5 * (lies.x + lies.y), 0.0)));
+  return q.x * q.y;
 }
 void main() {
   // each light's part here is the share of what it would give the bare table (vE.x the room, vF the flames and the window)
@@ -666,8 +756,14 @@ void main() {
     if (i == 0) g0 *= own;
     else g1 *= own;
   }
-  vec3 lamps = g0 * flame0 + g1 * flame1;
-  vec3 day = (0.5 * gets.x * domeK + 0.5 * gets.w * s.x * keyK) * ring;
+  float up = 1.6 + 1.4 * lies.w; // (it looks better for lying a little higher than it does)
+  if (flameP0.w > 0.0) g0 *= 1.0 - 0.5 * shadeOf(vP.xy, normalize(vP.xy - flameP0.xy + 1e-4) * up * min(1.6, length(vP.xy - flameP0.xy) / flameP0.z), 3.4);
+  if (flameP1.w > 0.0) g1 *= 1.0 - (beamOn > 0.5 ? 0.0 : 0.5) * shadeOf(vP.xy, normalize(vP.xy - flameP1.xy + 1e-4) * up * min(1.6, length(vP.xy - flameP1.xy) / flameP1.z), 3.4);
+  // the table round a lamp's pool goes dark sooner than the pages do: they are what you look at
+  vec3 lamps = bothLamps(g0 * flame0 * (g0 / (g0 + 0.5)), g1 * flame1 * mix(g1 / (g1 + 0.5), 0.74, beamOn));
+  float soft = shadeOf(vP.xy, -keyDir.xy / keyDir.z * up, 5.5);
+  // (the window's light is a little warm, the room's a little cool: together the wall's own colour)
+  vec3 day = (vec3(0.48, 0.5, 0.526) * gets.x * domeK * (1.0 - 0.16 * soft) + vec3(0.52, 0.5, 0.474) * gets.w * s.x * nearer(vP * 1.5) * keyK * (1.0 - 0.42 * soft)) * ring;
   vec3 want = folioEase(mix(paint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black));
   want = mix(want * 12.92, 1.055 * pow(max(want, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, want));
   vec3 r = mix(vec3(1.0), want / max(under, vec3(1e-3)), step(1e-3, under));
@@ -683,6 +779,7 @@ void main() {
         under: { value: new THREE.Vector3(1, 1, 1) },
         black: { value: 0 },
         dish: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+        lies: { value: new THREE.Vector4(-16, 16, 11.5, 2) },
         swing: { value: new THREE.Vector4() },
         rims: roomLight.rims,
         reach: roomLight.reach,

@@ -50,11 +50,14 @@ export function windowLights(dir, w, h, color, n = 4, m = 4) {
   return out;
 }
 
-/** Folio's daylight: a window up to the left, and the bright room. */
+/**
+ * Daylight on the book you read: a large window high up on the left, and the bright room. High up, so that a page is
+ * brightest lying down, a raised leaf grows darker the steeper it stands, and its shadow gathers in the gutter.
+ */
 export function daylight() {
   return {
-    dome: { color: [0.5, 0.506, 0.516], lean: [-0.22, 0.16] },
-    key: windowLights([-0.6, 0.42, 0.72], 0.32, 0.4, [0.5, 0.494, 0.484]),
+    dome: { color: [0.407, 0.425, 0.448], lean: [-0.12, 0.13] },
+    key: windowLights([-0.5, 0.42, 0.76], 0.4, 0.45, [0.605, 0.575, 0.537]),
     points: [],
   };
 }

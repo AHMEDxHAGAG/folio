@@ -55,6 +55,7 @@ export class BookLight {
       U.lampCone.value.set(one.cone.out, one.cone.in);
     } else U.lampCone.value.set(-3, -2);
     U.beamOn.value = roomLight.beamOn.value;
+    U.shadeK.value.z = U.beamOn.value ? 0.9 : 0.62;
     if (U.beamOn.value) {
       U.tBeam.value = roomLight.beamT.value;
       U.beamM.value.multiplyMatrices(roomLight.beamM.value, frame.matrix);
@@ -66,6 +67,6 @@ export class BookLight {
   }
 
   coneOf(l) {
-    return { dir: l.cone.dir.clone().transformDirection(_inv).toArray(), out: l.cone.out, in: l.cone.in };
+    return { dir: l.cone.dir.clone().transformDirection(_inv).toArray(), out: l.cone.table[0], in: l.cone.table[1] };
   }
 }

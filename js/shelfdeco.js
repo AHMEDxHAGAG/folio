@@ -200,14 +200,14 @@ function holderGeometry(w, h) {
  * world units, centred on its origin; userData.width is its width.
  */
 export function makeLabel(text, h, { strong = false } = {}) {
-  const t = text.toUpperCase();
+  // set like the books' own spines: capitals and small capitals, well apart
+  const t = text;
   const px = 128; // canvas pixels per world unit of height
   const H = Math.round(h * px);
   const probe = canvas(8, 8).getContext('2d');
-  const fs = Math.round(H * (strong ? 0.46 : 0.42));
-  // the app's own mono, as its buttons set it: IBM Plex Mono 400, caps, 0.04em apart
-  const font = `400 ${fs}px ${FONTS.mono}`;
-  const spacing = fs * 0.04;
+  const fs = Math.round(H * (strong ? 0.74 : 0.7));
+  const font = `400 ${fs}px ${FONTS.caps}`;
+  const spacing = fs * 0.06;
   probe.font = font;
   const tw = probe.measureText(t).width + spacing * t.length;
   const rim = H * FRAME;
@@ -227,9 +227,9 @@ export function makeLabel(text, h, { strong = false } = {}) {
   ctx.fillStyle = '#2b2723';
   ctx.font = font;
   ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  ctx.textBaseline = 'alphabetic';
   if ('letterSpacing' in ctx) ctx.letterSpacing = `${spacing.toFixed(1)}px`;
-  ctx.fillText(t, W / 2 + spacing / 2, H / 2 + fs * 0.04);
+  ctx.fillText(t, W / 2 + spacing / 2, H * 0.5 + fs * 0.235);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;

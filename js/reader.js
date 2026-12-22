@@ -10,9 +10,10 @@ import { END_TINT, dressOpenBook, lightUniforms, openBookMaterials } from './boo
 import { bindingMaps } from './binding.js';
 import { FLAG, flagsOf, makeFlagMesh, flagMatrix, flagScreenBox, pickBox } from './markers.js';
 import { applyPaper } from './paper.js';
-import { InkLayer, warmGraphite } from './ink.js';
+import { InkLayer } from './ink.js';
 import { openPdf, renderQueue, readOutline } from './pdfdoc.js';
-import { canvasTexture, makePaperCanvas } from './textures.js';
+import * as pagestore from './pagestore.js';
+import { canvasTexture, standInPage } from './textures.js';
 import * as store from './store.js';
 import { DEG, _N, _P, _T, _U, _e, _m, _q, _v, _w } from './reader-common.js';
 import { ReaderFit } from './reader-fit.js';
@@ -45,14 +46,11 @@ export class Reader {
     this.penUpAt = -1e9;
     this.pool = [];
     this.leafOf = new Map();
-    this.flights = []; // leaves on their way over (flight.js)
+    this.flights = []; // leaves on their way over (turning.js)
     this.lifted = null; // the leaf whose edge the mouse has raised
     this.fan = null; // a jump: many leaves going over in one block (jump.js)
-    this.sheets = []; // the simulated sheets in the air, from the right-hand side to the left
-    this.sheetPool = [];
-    this.simCarry = { t: 0 };
-    this.pace = 1; // how fast time runs for leaves in the air (a touch brakes them)
-    this.braked = false;
+    this.sheets = []; // the leaves in the air as the light and the shadow see them, from the right-hand side to the left
+    this.airSheets = [];
     this.light = new BookLight(app);
     this.lightFrame = new THREE.Object3D(); // the book lying still, as the lamps' light is worked out for it
     this.lightFrame.matrixAutoUpdate = false;
@@ -68,7 +66,9 @@ export class Reader {
     this.panVY = { v: 0 };
     this.pointers = new Map();
     this.gesture = null;
-    this.hover = { side: 0, target: 0, x: 0, y: 0, gu: 0.9, gv: 0.5 };
+    // the mouse over a page's edge: which side, how far the edge is up, where it is (gu out from the gutter, gv up from
+    // the middle) and where the peel is, following it (su, sv)
+    this.hover = { side: 0, amount: 0, v: { v: 0 }, target: 0, gu: 0.9, gv: 0, su: 0.9, sv: 0 };
     this.parallax = { x: 0, y: 0, tx: 0, ty: 0, vx: { v: 0 }, vy: { v: 0 } };
     this.raycaster = new THREE.Raycaster();
     this.lastTap = { t: 0, x: 0, y: 0 };
@@ -130,15 +130,17 @@ export class Reader {
     this.s = Math.max(0, this.sTarget - OPEN.short);
     this.flights.length = 0;
     this.lifted = this.fan = null;
-    this.simCarry.t = 0;
-    this.pace = 1;
-    this.braked = false;
+    this.hover.target = this.hover.amount = 0;
     this.zoom = this.zoomTarget = 1;
     this.pan.set(0, 0);
     this.panTarget.set(0, 0);
     this.tool = null;
     this.pages = new Map();
     this.doc = null;
+    this.docs = []; // (a heavy scan's pages are unpacked by two: pages.js)
+    this.kept = null;
+    this.heavy = false;
+    const visit = (this.visit = {}); // this opening of a book: what comes back from an earlier one is dropped
     this.outline = null;
 
     // the outside is the shelf book's own: its boards, spine and what's printed on them
@@ -165,8 +167,8 @@ export class Reader {
 
     this.scanSamples = [];
     this.applyPaper();
-    this.placeholder = canvasTexture(makePaperCanvas(d.Wp / d.Hp, 0.3, true, this.meta.pageTone), { aniso: app.maxAniso });
-    this.blankPaper = canvasTexture(makePaperCanvas(d.Wp / d.Hp, 0.3, false, this.meta.pageTone), { aniso: 1 });
+    this.placeholder = canvasTexture(standInPage(d.Wp / d.Hp, { tone: this.meta.pageTone }), { aniso: app.maxAniso });
+    this.blankPaper = canvasTexture(standInPage(d.Wp / d.Hp, { lines: false, tone: this.meta.pageTone }), { aniso: 1 });
 
     this.shelfPose(this.poses.out);
     this.applyPose(this.poses.out);
@@ -178,24 +180,31 @@ export class Reader {
     this.ink.load().then(() => this.refreshAllLeafTextures());
     this.computeTexHeight();
 
-    const myEntry = entry;
-    store
-      .getFile(this.meta.id)
-      .then((blob) => {
+    const known = pagestore.list(this.meta.id).then((kept) => {
+      if (this.visit !== visit) return;
+      this.kept = kept;
+      if (!kept.size) return;
+      this.heavy = true;
+      this.prefetchSpread(this.sTarget, 0); // (those there are, already)
+    });
+    Promise.all([store.getFile(this.meta.id), known])
+      .then(([blob]) => {
         if (!blob) throw new Error('The PDF file for this book is missing.');
         return blob.arrayBuffer();
       })
       .then((buf) => openPdf(buf))
       .then((doc) => {
-        if (!this.active || this.entry !== myEntry) {
+        if (!this.active || this.visit !== visit) {
           doc.destroy();
           return;
         }
         this.doc = doc;
-        // first the pages seen while opening, then the saved spread
-        this.requestPage(1, 0);
-        this.requestPage(2, 1);
+        this.docs = [doc];
+        if (this.meta.size / d.pages > 24e3) this.moreHands(); // (pictures of pages, then)
+        // your place first, then the pages seen while opening
         this.prefetchSpread(this.sTarget, 0);
+        this.requestPage(2, 1);
+        this.requestPage(1, 1);
         readOutline(doc).then((o) => {
           this.outline = o;
           app.ui.onOutline && app.ui.onOutline(o);
@@ -218,7 +227,8 @@ export class Reader {
     if (!this.active || this.phase === 'closing') return;
     this.showShelf(true);
     // whatever is in the air lands where it was going (a leaf in your hand, on the nearer side)
-    this.dropLifted();
+    this.lifted = null;
+    this.hover.target = this.hover.amount = 0;
     for (const fl of this.flights) if (fl.mode === 'drag') fl.goal = fl.t > 0.5 ? 1 : 0;
     this.finishFlights(true);
     if (this.fan) {
@@ -259,8 +269,12 @@ export class Reader {
     for (const rec of this.pages.values()) rec.tex && rec.tex.dispose();
     this.pages.clear();
     renderQueue.cancelWhere((j) => j.key.startsWith(this.meta.id + ':'));
-    if (this.doc) this.doc.destroy();
-    this.doc = null;
+    for (const doc of this.docs) doc.destroy();
+    this.docs = [];
+    this.doc = this.visit = null;
+    clearTimeout(this._ahead);
+    renderQueue.lanes = 1;
+    pagestore.trim();
     this.ink.dispose();
     this.disposeMarkers();
     this.root.visible = false;
@@ -764,7 +778,6 @@ export class Reader {
     if (!this.tool) this.app.ui.toggleInkPop(false);
     this.hover.target = 0;
     this.app.canvas.style.cursor = this.tool ? 'crosshair' : 'default';
-    if (this.tool === 'pencil') setTimeout(warmGraphite, 0);
     this.updateBar();
   }
 
