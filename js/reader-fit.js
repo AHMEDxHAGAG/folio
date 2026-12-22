@@ -140,15 +140,14 @@ export class ReaderFit {
   }
 
 
-  /** `still`: as it lies, without the zoom's levelling and the mouse's sway. */
+  /** `still`: as it lies, without the zoom's levelling. */
   readPose(out, still = false) {
     const fit = this.readFit();
     const d = this.d;
     const z = still ? 1 : this.zoom;
     // flatten the tilt when zoomed in so text is not foreshortened
-    const pitch = lerp(READ_PITCH, -5 * DEG, smoothstep(1.02, 1.7, z)) + (still ? 0 : this.parallax.y * 5 * DEG);
-    const yaw = still ? 0 : this.parallax.x * 3 * DEG;
-    out.quat.setFromEuler(_e.set(pitch, yaw, 0, 'YXZ'));
+    const pitch = lerp(READ_PITCH, -5 * DEG, smoothstep(1.02, 1.7, z));
+    out.quat.setFromEuler(_e.set(pitch, 0, 0, 'YXZ'));
     out.scale = fit.scale;
     // anchor: the gutter, a little above the boards
     _v.set(0, 0, d.tp * 0.25).sub(d.center).multiplyScalar(fit.scale).applyQuaternion(out.quat);

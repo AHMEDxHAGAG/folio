@@ -358,16 +358,12 @@ export class Gestures {
   }
 
 
+  /** The mouse over the open book: only the page edge under it answers, the book itself lies still. */
   mouseHover(x, y) {
-    const W = this.app.width;
-    const H = this.app.height;
-    this.parallax.tx = clamp((x / W) * 2 - 1, -1, 1);
-    this.parallax.ty = clamp((y / H) * 2 - 1, -1, 1);
     const h = this.hover;
     if (this.pickFlag(x, y)) {
       h.target = 0;
       this.app.canvas.style.cursor = 'pointer';
-      this.app.invalidate();
       return;
     }
     if (this.tool || this.flights.length || this.fan || this.zoomTarget > 1.05) {
@@ -392,7 +388,6 @@ export class Gestures {
       } else h.target = 0;
     }
     this.app.canvas.style.cursor = this.tool ? 'crosshair' : h.target > 0 ? 'grab' : 'default';
-    this.app.invalidate();
   }
 
 

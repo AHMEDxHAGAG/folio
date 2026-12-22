@@ -69,7 +69,6 @@ export class Reader {
     // the mouse over a page's edge: which side, how far the edge is up, where it is (gu out from the gutter, gv up from
     // the middle) and where the peel is, following it (su, sv)
     this.hover = { side: 0, amount: 0, v: { v: 0 }, target: 0, gu: 0.9, gv: 0, su: 0.9, sv: 0 };
-    this.parallax = { x: 0, y: 0, tx: 0, ty: 0, vx: { v: 0 }, vy: { v: 0 } };
     this.raycaster = new THREE.Raycaster();
     this.lastTap = { t: 0, x: 0, y: 0 };
     this.poses = { a: pose(), b: pose(), c: pose(), out: pose(), from: pose() };
@@ -327,11 +326,6 @@ export class Reader {
     const P = this.poses;
     const d = this.d;
 
-    // parallax follows the mouse while reading
-    const px = this.parallax;
-    px.x = smoothDamp(px.x, px.tx, px.vx, 0.35, dt);
-    px.y = smoothDamp(px.y, px.ty, px.vy, 0.35, dt);
-
     let open = 1;
     if (this.phase === 'opening') {
       busy = true;
@@ -431,7 +425,7 @@ export class Reader {
   }
 
 
-  /** Where the book lies for the lamps: its reading place, without the mouse's sway or the zoom's levelling. */
+  /** Where the book lies for the lamps: its reading place, without the zoom's levelling. */
   placeLightFrame() {
     const { pos, quat, scale } = this.readPose(this.poses.c, true);
     this.lightFrame.matrix.compose(pos, quat, _v.setScalar(scale)).multiply(_m.makeTranslation(-this.d.center.x, -this.d.center.y, -this.d.center.z));
