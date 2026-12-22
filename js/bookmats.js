@@ -375,22 +375,38 @@ vec3 airLight(float ch, vec3 n, vec3 n0) {
 //  - Ink runs along the fibres, lies thicker here and thinner there, and misses the deepest pits.
 vec3 printed(sampler2D map, vec2 uv, vec3 fibres, float pulp, out vec2 press) {
   vec2 px = vec2(textureSize(map, 0));
-  vec2 dx = dFdx(uv) * px, dy = dFdy(uv) * px;
+  vec2 gx = dFdx(uv), gy = dFdy(uv);
+  vec2 dx = gx * px, dy = gy * px;
   float tex = pageSize.y / px.y; // cm
-  float fine = 0.5 * log2(max(dot(dx, dx), dot(dy, dy)));
+  float wide = max(dot(dx, dx), dot(dy, dy));
+  float fine = 0.5 * log2(wide);
+  float dot1 = tex * exp2(fine); // a pixel of the screen, in cm
   float lod = max(log2(printK.x / tex), fine);
-  vec3 m = max(texture2D(map, uv).rgb, vec3(0.0)) / pagePaper;
-  float r = max(max(printK.x, 0.6 * tex * exp2(fine)), 1e-4); // cm
+  // four looks within the pixel, each half as wide: a single one would blur small print
+  vec3 m = textureGrad(map, uv + 0.125 * gx + 0.375 * gy, 0.5 * gx, 0.5 * gy).rgb;
+  m += textureGrad(map, uv - 0.125 * gx - 0.375 * gy, 0.5 * gx, 0.5 * gy).rgb;
+  m += textureGrad(map, uv + 0.375 * gx - 0.125 * gy, 0.5 * gx, 0.5 * gy).rgb;
+  m += textureGrad(map, uv - 0.375 * gx + 0.125 * gy, 0.5 * gx, 0.5 * gy).rgb;
+  m = max(0.25 * m, vec3(0.0)) / pagePaper;
+  float r = max(max(printK.x, 0.65 * dot1), 1e-4); // cm
   vec2 e = r / pageSize;
   vec3 a = textureLod(map, uv + vec2(e.x, 0.0), lod).rgb / pagePaper;
   vec3 b = textureLod(map, uv - vec2(e.x, 0.0), lod).rgb / pagePaper;
   vec3 c = textureLod(map, uv + vec2(0.0, e.y), lod).rgb / pagePaper;
   vec3 d = textureLod(map, uv - vec2(0.0, e.y), lod).rgb / pagePaper;
   press = -printK.w / (2.0 * r) * vec2(a.g - b.g, c.g - d.g);
-  // (of the light coming out here, a share went in a little way off: as much of it as isn't under ink there, against
-  // the clearest spot around)
+  vec3 round4 = 0.25 * (a + b + c + d);
   vec3 clear = max(max(max(a, b), max(c, d)), max(m, vec3(0.001)));
-  m *= 1.0 - printK.y * (1.0 - 0.25 * (a + b + c + d) / clear);
+  // small print, its strokes no wider than a pixel or two: drawn as crisply as the screen can, and as dark as the eye
+  // makes it (light and dark averaged over a pixel come out too pale)
+  // (not on a leaf seen nearly edge-on, whose print runs together along one way only)
+  float small = smoothstep(0.008, 0.024, dot1);
+  float square = clamp(1.6 * abs(dx.x * dy.y - dx.y * dy.x) / max(wide, 1e-9), 0.0, 1.0);
+  m = clamp(m + small * square * (m - round4), vec3(0.0), clear);
+  m = clear * pow(m / clear, vec3(1.0 + 0.4 * small));
+  // (of the light coming out here, a share went in a little way off: as much of it as isn't under ink there, against
+  // the clearest spot around. Where that way is less than a pixel it can't be seen, and would only blur)
+  m *= 1.0 - printK.y * (1.0 - small) * (1.0 - round4 / clear);
   float lay = 4.0 * (pulp + fibres.b - 1.0); // how thick the ink is here (about −1 … 1)
   m = pow(m, vec3(1.0 + inkK * (fibres.b - 0.5) + 0.25 * inkBlack.z * lay));
   float least = inkBlack.x * exp(-inkBlack.z * lay) + inkBlack.y * smoothstep(0.34, 0.2, fibres.b);

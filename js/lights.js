@@ -77,7 +77,7 @@ export class Light {
     this.shelfK = 1; // on the shelf it is turned down by this: there it stands nearer to what it lights
     this.color = new THREE.Color(1, 1, 1);
     this.pos = new THREE.Vector3(); // in the room, set by the manager
-    this.fps = 15;
+    this.fps = 30;
   }
   get isBurning() {
     return this.state === 'starting' || this.state === 'on';
@@ -233,7 +233,7 @@ export class Candle extends Light {
     this.tall = lerp(CANDLE.full, CANDLE.end, this.progress);
     this.level = this.fire;
     this.power = this.usual * Math.max(0, this.fire) * this.flame.glow * this.s.brightness;
-    this.fps = this.settling || this.flame.busy ? 30 : this.lively > 0.02 ? 15 : 2;
+    this.fps = this.settling || this.flame.busy ? 30 : this.lively > 0.02 ? this.app.lightRate : 2;
   }
 }
 
@@ -265,7 +265,7 @@ export class OilLamp extends Light {
     this.flame.step(dt, t, this.lively * 0.8);
     this.level = this.fire;
     this.power = this.usual * Math.max(0, this.fire) * this.flame.glow * this.s.brightness;
-    this.fps = this.settling || this.flame.busy ? 30 : this.lively > 0.02 ? 12 : 2;
+    this.fps = this.settling || this.flame.busy ? 30 : this.lively > 0.02 ? this.app.lightRate : 2;
   }
 }
 
@@ -320,7 +320,7 @@ export class Fireside extends Light {
     this.power = 1.5 * this.level * flick * (this.s.brightness ?? 1);
     // the tongues shift about, and the shadows with them
     this.sway = lively * 0.035 * wander(t * 1.3 + 90);
-    this.fps = this.settling ? 30 : lively > 0.02 ? 15 : 0;
+    this.fps = this.settling ? 30 : lively > 0.02 ? this.app.lightRate : 0;
   }
 }
 
@@ -351,7 +351,7 @@ export class SunWindow extends Light {
     this.power = (lerp(0.6, 0.66, high) / this.from.out) * this.level * this.s.brightness;
     this.night = lerp(0.55, 0.76, high);
     this.tint = [lerp(1.0, 0.96, high), lerp(0.98, 0.995, high), lerp(1.05, 1.08, high)];
-    this.fps = this.settling ? 30 : this.lively > 0.02 ? 15 : 0;
+    this.fps = this.settling ? 30 : this.lively > 0.02 ? this.app.lightRate : 0;
   }
 }
 
@@ -383,7 +383,7 @@ export class RainWindow extends Light {
       if (b > 0.6) this.bolt = -1;
     }
     this.power = 0.78 * this.level * this.s.brightness * (1 + 1.6 * this.flash);
-    this.fps = this.settling || this.bolt >= 0 ? 30 : lively > 0.02 ? 15 : 0;
+    this.fps = this.settling || this.bolt >= 0 ? 30 : lively > 0.02 ? this.app.lightRate : 0;
   }
 }
 

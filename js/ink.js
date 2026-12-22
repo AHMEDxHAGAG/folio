@@ -193,8 +193,8 @@ export function makeStroke(tool, settings = inkSettings) {
 // A page's marks are drawn into a picture of it, about as fine as the page is on the screen, finer when zoomed in; the
 // page's own material then lets its paper take them (bookmats.js, `written`): graphite catches on the fibres that stand up
 // and ink creeps along them.
-const WIDE = 1280;
-const FINE = 2048;
+const WIDE = 1600;
+const FINE = 2560;
 
 export class InkLayer {
   constructor(bookId, pageAspect, onTexture, onDirty = null) {
@@ -284,7 +284,7 @@ export class InkLayer {
   }
 
   /**
-   * Let go of the layers of pages not in `keep` (a page with marks holds a page-sized canvas and a texture, ≈ 22 MB: over
+   * Let go of the layers of pages not in `keep` (a page with marks holds a page-sized canvas and a texture, ≈ 35 MB: over
    * a long sitting they added up). The marks stay; a page shown again gets its layer back.
    */
   evict(keep) {

@@ -1,4 +1,4 @@
-// The pages' images: rendered by pdf.js at the screen's resolution (sharper when zoomed in), put on the leaves,
+// The pages' images: rendered by pdf.js finer than the screen shows them (finer still when zoomed in), put on the leaves,
 // a few spreads kept either side of your place. A scan whose pages take long to unpack gets a second worker, the pages
 // ahead are got ready while you read, and what is done is kept (pagestore.js). Mixed into Reader (reader.js).
 import { canvasTexture } from './textures.js';
@@ -8,6 +8,7 @@ import * as pagestore from './pagestore.js';
 import * as store from './store.js';
 
 const HEAVY = 330; // a page that takes longer than this (ms) is worth keeping
+const FINER = 1.6; // a page's image against its size on the screen
 const AHEAD = 4; // spreads got ready beyond the neighbours of the open one
 
 export class Pages {
@@ -68,8 +69,11 @@ export class Pages {
     const app = this.app;
     const isTouch = app.isTouch;
     const max = Math.min(app.renderer.capabilities.maxTextureSize, isTouch ? 3072 : 4096);
-    const base = app.height * app.renderer.getPixelRatio() * 0.84;
-    this.texH = Math.round(clamp(base * 1.1, 900, max));
+    // how high a page stands on the screen, in its pixels; an image made just that size would be blurred once more as it
+    // is laid on the tilted page, so it is made finer
+    const fit = this.readFit();
+    const onScreen = ((this.d.Hp * fit.scale) / (2 * Math.tan((app.camera.fov * Math.PI) / 360) * fit.dist)) * app.height * app.renderer.getPixelRatio();
+    this.texH = Math.round(clamp(onScreen * FINER, 1600, max));
     this.texMax = max;
   }
 
@@ -114,7 +118,7 @@ export class Pages {
         if (this.visit === visit) this.showPage(n, canvas, height);
       })
       .catch(() => {
-        rec.pending = 0;
+        if (rec.pending === height) rec.pending = 0; // (a finer one may have been asked for since)
       });
   }
 
@@ -123,6 +127,11 @@ export class Pages {
     let rec = this.pages.get(n);
     if (!rec) this.pages.set(n, (rec = { tex: null, h: 0, pending: 0 }));
     this.sampleScanTone(canvas, n);
+    if (rec.pending === height) rec.pending = 0;
+    if (rec.tex && rec.h >= height) {
+      canvas.width = canvas.height = 1; // (zoomed in meanwhile: the finer one was done first, and stays)
+      return;
+    }
     const tex = canvasTexture(canvas, { aniso: this.app.maxAniso });
     tex.onUpdate = () => {
       // the pixels live on the GPU now — free the canvas memory (matters on iPad)
@@ -133,7 +142,6 @@ export class Pages {
     if (rec.tex) rec.tex.dispose();
     rec.tex = tex;
     rec.h = height;
-    rec.pending = 0;
     this.refreshLeafTexturesFor(n);
     this.evictPages();
     this.app.invalidate();
@@ -157,7 +165,7 @@ export class Pages {
         if (took > HEAVY && height <= this.texH && this.kept) {
           this.heavy = true;
           this.moreHands();
-          const blob = canvasToBlob(canvas, 'image/jpeg', 0.9); // (as the canvas is now: it may be let go of right after)
+          const blob = canvasToBlob(canvas, 'image/jpeg', 0.93); // (as the canvas is now: it may be let go of right after)
           blob.then((b) => b && pagestore.put(meta.id, n, height, b)).then((ok) => ok && this.visit === visit && this.kept.set(n, height));
         }
         return canvas;
@@ -247,7 +255,7 @@ export class Pages {
       for (const k of this.leafOf.keys()) keep.add(2 * k + 1).add(2 * k + 2);
       this.ink.evict(keep);
     }
-    // page images kept: this spread and two either side (each ≈ 8 MB on the GPU at an iPad's resolution)
+    // page images kept: this spread and two either side (each ≈ 18 MB on the GPU at an iPad's resolution)
     if (this.pages.size <= 10) return;
     const lo = 2 * this.s - 4;
     const hi = 2 * this.s + 5;

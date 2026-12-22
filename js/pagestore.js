@@ -3,7 +3,7 @@
 // goes wrong it just isn't there.
 
 const NAME = 'folio-pages';
-const LIMIT = 240e6; // all of them together (bytes): the ones longest unused go first
+const LIMIT = 500e6; // all of them together (bytes): the ones longest unused go first
 let dbp = null;
 
 function open() {

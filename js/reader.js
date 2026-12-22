@@ -827,6 +827,7 @@ export class Reader {
     if (!this.active) return;
     this.computeTexHeight();
     this.app.shelf.openGapWidth = this.computeGapWidth();
+    if (this.phase === 'reading') this.prefetchSpread(this.s, 1); // (a larger window wants finer pages)
   }
 
 

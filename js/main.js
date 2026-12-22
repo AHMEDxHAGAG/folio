@@ -196,6 +196,10 @@ class App {
     const h = window.innerHeight;
     this.w = w;
     this.h = h;
+    this.lightRate = 30; // how often a second moving light is drawn; frame() lowers it where the device can't keep up
+    this.strain = 0;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2); // (another screen, or the browser's own zoom, changes it)
+    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // framing: books ≈ 64 % of the height, but always show a few volumes either side
@@ -949,6 +953,10 @@ class App {
   bindInput() {
     const c = this.canvas;
     window.addEventListener('resize', () => this.resize());
+    // moved to another screen: the same size, but other pixels
+    const watch = () =>
+      matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => (this.resize(), watch()), { once: true });
+    watch();
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
     c.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1293,8 +1301,12 @@ class App {
     requestAnimationFrame((t) => this.frame(t));
     if (document.hidden) return;
     const t = tms / 1000;
-    const dt = Math.min(0.05, Math.max(0, t - this.lastT)) * this.timeScale;
+    const gap = t - this.lastT;
+    const dt = Math.min(0.05, Math.max(0, gap)) * this.timeScale;
     this.lastT = t;
+    if (this.lightOnly && gap < 1) this.strain += ((gap > 0.025 ? 1 : 0) - this.strain) * 0.08;
+    this.lightOnly = false;
+    if (this.strain > 0.5) this.lightRate = 15; // (this device can't draw them faster without working hard all the time)
     this.clock += dt;
 
     let busy = false;
@@ -1334,9 +1346,12 @@ class App {
       busy = true;
     }
     if (busy) this.dirty = Math.max(this.dirty, 2);
-    // a light alone needs only the frames it asks for (a flame 30 a second, leaves 20, a lamp none):
-    // kinder to the battery during a long sitting
-    if (lightFps && !busy && this.dirty === 0 && t - (this.lastRenderT || 0) >= 1 / (lightFps + 1)) this.dirty = 1;
+    // a light alone needs only the frames it asks for (flames, leaves and rain 30 a second, or 15 where that is
+    // hard work, a lamp none): kinder to the battery during a long sitting
+    if (lightFps && !busy && this.dirty === 0 && t - (this.lastRenderT || 0) >= 1 / (lightFps + 1)) {
+      this.dirty = 1;
+      this.lightOnly = true;
+    }
     if (this.dirty > 0) {
       this.lastRenderT = t;
       this.dirty--;
