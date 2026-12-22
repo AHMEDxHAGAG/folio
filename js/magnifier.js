@@ -1,5 +1,5 @@
-// Screen-space magnifying lens (post-process): the scene is drawn into a supersampled target and a
-// fullscreen pass bulges a circle around the pointer, with a thin black/white ring.
+// Screen-space magnifying lens (post-process): the scene is drawn into a supersampled target, as it would be on the
+// screen, and a fullscreen pass bulges a circle around the pointer, with a thin black/white ring.
 
 import * as THREE from 'three';
 
@@ -40,7 +40,6 @@ void main() {
   col.rgb = mix(col.rgb, ringCol, ring);
   col.a = max(col.a, ring);
   gl_FragColor = col;
-  #include <colorspace_fragment>
 }
 `;
 

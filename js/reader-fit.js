@@ -22,7 +22,6 @@ export class ReaderFit {
   }
 
 
-  /** Where the open book sits for reading: fitted between the title row and the reader bar. */
   /** Where the open book sits for reading: fitted to the whole screen (FULL). */
   readFit() {
     return this.fullFit();
@@ -43,7 +42,7 @@ export class ReaderFit {
     const bottom = H - FULL.bottom;
     const availH = Math.max(100, bottom - top);
     const availW = Math.max(100, W - 2 * FULL.side);
-    const openW = 2 * (d.Wp + d.ov) + 0.3;
+    const openW = 2 * this.halfWidth + 0.3;
     const projH = d.Hc * Math.cos(READ_PITCH) + d.tp * 0.4 + 0.8;
     const need = Math.max(projH / ((2 * tanH * availH) / H), openW / ((2 * tanH * (W / H) * availW) / W));
     const dMax = base.z - SHELF_Z + 3; // never behind the shelf's shadow wall
@@ -76,29 +75,20 @@ export class ReaderFit {
   }
 
 
-  /** The open book's extent in its own frame (measured once, with the book laid open), with room for its flags. */
+  /** Half its width lying open: as far as its boards ever stand out from the gutter, wherever you are in it. */
+  get halfWidth() {
+    return this.d.Wp + this.d.ov + this.reach;
+  }
+
+
+  /** The open book's extent about the point it is placed by. */
   bookLocalBox() {
     if (this.localBox && this.localBox.d === this.d) return this.localBox.box;
-    const M = this.model;
-    const saved = [M.coverAngle, M.hL, M.openness];
-    M.set(0, saved[1], 1);
-    const box = new THREE.Box3();
-    this.root.updateWorldMatrix(true, true);
-    const inv = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
-    const m = new THREE.Matrix4();
-    const skip = new Set(this.flagMeshes ? this.flagMeshes.values() : []);
-    if (this.clumpEdge) skip.add(this.clumpEdge);
-    this.model.group.traverse((o) => {
-      if (!o.isMesh || !o.geometry || skip.has(o)) return;
-      for (let p = o; p && p !== this.root; p = p.parent) if (!p.visible) return;
-      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-      m.multiplyMatrices(inv, o.matrixWorld);
-      box.union(o.geometry.boundingBox.clone().applyMatrix4(m));
-    });
-    M.set(...saved);
-    this.root.updateWorldMatrix(true, true);
-    const flagged = (this.flags || []).length > 0;
-    this.localBox = { d: this.d, box, flagged };
+    const { d } = this;
+    const w = this.halfWidth;
+    const box = new THREE.Box3(new THREE.Vector3(-w, -d.Hc / 2, -d.bt), new THREE.Vector3(w, d.Hc / 2, d.tp * 0.8));
+    box.translate(_v.copy(d.center).negate()); // (the book turns about its middle, shut)
+    this.localBox = { d, box };
     return box;
   }
 
@@ -150,13 +140,14 @@ export class ReaderFit {
   }
 
 
-  readPose(out) {
+  /** `still`: as it lies, without the zoom's levelling and the mouse's sway. */
+  readPose(out, still = false) {
     const fit = this.readFit();
     const d = this.d;
-    const z = this.zoom;
+    const z = still ? 1 : this.zoom;
     // flatten the tilt when zoomed in so text is not foreshortened
-    const pitch = lerp(READ_PITCH, -5 * DEG, smoothstep(1.02, 1.7, z)) + this.parallax.y * 5 * DEG;
-    const yaw = this.parallax.x * 3 * DEG;
+    const pitch = lerp(READ_PITCH, -5 * DEG, smoothstep(1.02, 1.7, z)) + (still ? 0 : this.parallax.y * 5 * DEG);
+    const yaw = still ? 0 : this.parallax.x * 3 * DEG;
     out.quat.setFromEuler(_e.set(pitch, yaw, 0, 'YXZ'));
     out.scale = fit.scale;
     // anchor: the gutter, a little above the boards
@@ -167,33 +158,30 @@ export class ReaderFit {
 
 
   /**
-   * Where things stand around the open book, for the reading lights: the table under it, its edges, room
-   * beside it on screen, and the book's frame in the world (gutter, across, up the page, out of the page).
+   * The table round the open book as the reading lights see it (lighting.js), in the book's own frame and centimetres:
+   * a lamp stands above the book where there is room, else at its corner, half off the screen.
    */
-  lightLayout() {
-    const app = this.app;
-    const d = this.d;
+  lampFrame() {
+    const { d } = this;
+    this.placeLightFrame();
+    const F = (this._lamps ||= { stand: new THREE.Vector3(0, 0, 1), center: new THREE.Vector3(), at: new THREE.Vector3(), aim: (l, side, v) => v.set(-5 * side, -0.8 * (this.d.Hp / 2 + 3), -34).normalize() });
     const fit = this.readFit();
-    const s = fit.scale;
-    const lean = -READ_PITCH;
-    const g = this.model.group;
-    g.updateWorldMatrix(true, false);
-    return {
-      s,
-      cx: fit.pos.x,
-      edge: (d.Wp + d.ov) * s,
-      span: (d.Wp + d.ov) * s,
-      bottomY: fit.pos.y - (d.Hc / 2) * Math.cos(lean) * s,
-      topY: fit.pos.y + (d.Hc / 2) * Math.cos(lean) * s,
-      nearZ: fit.pos.z + (d.Hc / 2) * Math.sin(lean) * s, // the book's lower edge, nearest to us
-      farZ: fit.pos.z - (d.Hc / 2) * Math.sin(lean) * s,
-      camX: app.cameraBase.x,
-      halfWAt: (z) => Math.tan((app.camera.fov * DEG) / 2) * (app.cameraBase.z - z) * (app.width / app.height),
-      center: new THREE.Vector3(0, 0, d.tp * 0.5).applyMatrix4(g.matrixWorld),
-      R: new THREE.Vector3(1, 0, 0).transformDirection(g.matrixWorld),
-      U: new THREE.Vector3(0, 1, 0).transformDirection(g.matrixWorld),
-      N: new THREE.Vector3(0, 0, 1).transformDirection(g.matrixWorld),
+    F.M = this.lightFrame.matrix;
+    F.draw = this.phase === 'reading' ? this.model.group.matrixWorld : null; // (drawn on the table as you see it)
+    F.s = fit.scale;
+    F.center.set(0, 0, d.tp * 0.5);
+    const b = this.projectBook(fit);
+    const cm = (fit.scale * this.app.height) / (2 * Math.tan((this.app.camera.fov * DEG) / 2) * fit.dist); // px
+    const w = this.halfWidth;
+    const h = d.Hc / 2;
+    F.rise = (l) => (l.cone ? 34 : l.rise);
+    F.foot = (l, side) => {
+      const r = l.foot;
+      if (l.cone) return F.at.set(side * 5, h + 2, -d.bt);
+      if (b.top / cm > 1.5 * r) return F.at.set(side * Math.max(0, w - r - 1.2), h + r + 0.7, -d.bt);
+      return F.at.set(side * (w + 0.82 * r), h + 0.68 * r, -d.bt);
     };
+    return F;
   }
 
 }

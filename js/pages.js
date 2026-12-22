@@ -6,15 +6,15 @@ import { marginTone, renderPageToCanvas, renderQueue, toneOf } from './pdfdoc.js
 import * as store from './store.js';
 
 export class Pages {
-  assignLeafTextures(leaf, fanTex) {
+  assignLeafTextures(leaf) {
     const k = leaf.k;
     const n = this.d.pages;
     const front = 2 * k + 1;
     const back = 2 * k + 2;
-    const tf = front <= n ? this.pageTexture(front, fanTex) : this.blankPaper;
-    const tb = back <= n ? this.pageTexture(back, fanTex) : this.blankPaper;
+    const tf = front <= n ? this.pageTexture(front) : this.blankPaper;
+    const tb = back <= n ? this.pageTexture(back) : this.blankPaper;
     leaf.setPages(tf, tb, front <= n ? this.ink.texture(front) : null, back <= n ? this.ink.texture(back) : null);
-    leaf.material.userData.u.soil.value = this.soilFor(k);
+    leaf.u.soil.value = this.soilFor(k);
   }
 
 
@@ -40,13 +40,13 @@ export class Pages {
   refreshLeafTexturesFor(page) {
     const k = Math.floor((page - 1) / 2);
     const leaf = this.leafOf.get(k);
-    if (leaf) this.assignLeafTextures(leaf, leaf._fanTex);
+    if (leaf) this.assignLeafTextures(leaf);
   }
 
 
   refreshAllLeafTextures() {
     if (!this.active) return;
-    for (const leaf of this.leafOf.values()) this.assignLeafTextures(leaf, leaf._fanTex);
+    for (const leaf of this.leafOf.values()) this.assignLeafTextures(leaf);
     this.app.invalidate();
   }
 
@@ -68,10 +68,9 @@ export class Pages {
   }
 
 
-  pageTexture(n, fanTex) {
+  pageTexture(n) {
     const rec = this.pages.get(n);
     if (rec && rec.tex) return rec.tex;
-    if (fanTex) return fanTex;
     this.requestPage(n, 3);
     return this.placeholder;
   }

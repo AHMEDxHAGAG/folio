@@ -1,21 +1,22 @@
-// Book bindings: cloth or leather over the boards and spine, with titles and decorations stamped into it.
+// What everything on the shelf is made of: bookcloth and leather with titles and decorations stamped into them, and
+// the plainer things beside them (silk, page edges, flags, labels, the plank). One shader draws them all, in the
+// room's light (roomlight.js), mirroring the room where they are glossy (room.js).
 //
-// One material does it all. The surface (weave or pebble grain) comes from a tiled slope + detail map
-// (textures.makeBindingTextures) sampled in book units, so a thread or a pebble has the same size on every
-// face. The cover/spine artwork texture carries the stamp mask in its alpha: inside a stamp the grain is
-// pressed nearly flat, the walls of the impression dip toward the letter, and the foil is metal when it is
-// gold or copper (decided from its colour) or a semi-gloss pigment otherwise. A soft room is reflected in
-// glossy spots, so foil reads as metal and leather has its sheen without an environment map, and a faint
-// skimming light picks out the grain the way it shows on a real book held under a lamp.
+// The cloth and the leather are real surfaces worked out thread by thread and pebble by pebble (tools/textures/
+// bindings.py): their height and tone come as one grey picture, and the graphics chip makes their slopes from it once.
+// An artwork's alpha says where foil or ink was stamped: the grain is pressed out there, the edge of the impression
+// dips a tenth of a millimetre, and gold or copper foil (told by its colour) is metal.
 
 import * as THREE from 'three';
-import { makeBindingTextures } from './textures.js';
+import { COMMON } from './bookmats.js';
 import { roomUniforms, ROOM_GLSL } from './room.js';
+import { roomLight, ROOM_LIGHT_GLSL, OPEN } from './roomlight.js';
 
 export const BINDINGS = {
-  // normal strength, albedo variation, base roughness, roughness variation, edge wear
-  cloth: { label: 'Cloth', normal: 0.62, albedo: 1, rough: 0.84, roughVar: 0.22, wear: 0.45 },
-  leather: { label: 'Leather', normal: 0.55, albedo: 1, rough: 0.5, roughVar: 0.32, wear: 0.65 },
+  // tile, height: as bindings.py printed them (cm); relief, how much of its slope shows; tone, of its own colour;
+  // rough; gloss, of what it mirrors; fuzz, the soft light on its fibres seen from the side; wear, along the edges
+  cloth: { label: 'Cloth', tile: 5.4, height: 0.01942, relief: 0.8, tone: 1.5, rough: 0.72, gloss: 0.55, fuzz: 0.3, wear: 0.3 },
+  leather: { label: 'Leather', tile: 6, height: 0.01647, relief: 1.05, tone: 1.05, rough: 0.37, gloss: 1, fuzz: 0, wear: 0.4 },
 };
 export const bindingKind = (look) => (look && BINDINGS[look.material] ? look.material : 'cloth');
 
@@ -36,224 +37,260 @@ export function setDefaultBinding(kind) {
   }
 }
 
-const kinds = new Map();
-function kindTextures(kind) {
-  if (!kinds.has(kind)) {
-    // drawn here at once, then replaced by the maps baked in Blender when they have loaded
-    const kt = makeBindingTextures(kind);
-    kinds.set(kind, kt);
-    if (BAKED[kind]) loadBaked(kt, BAKED[kind]);
-  }
-  return kinds.get(kind);
+// ------------------------------------------------------------------ the surfaces
+const SLOPE = 1.5; // the slope a full step of the map stands for
+const one = (rgba, srgb = false) => {
+  const t = new THREE.DataTexture(new Uint8Array(rgba), 1, 1);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+};
+const LEVEL = one([128, 128, 128, 128]);
+const BLANK = one([255, 255, 255, 0], true);
+const maps = {};
+for (const [k, B] of Object.entries(BINDINGS)) maps[k] = { map: { value: LEVEL }, tile: B.tile };
+/** A binding's surface: { map: { value: slope (rg), tone (b), height (a) }, tile (cm) }; the map arrives later. */
+export const bindingMaps = (look) => maps[bindingKind(look)];
+
+/** Load the surfaces and work out their slopes; `ready` when each is there. */
+export async function loadBindings(renderer, ready) {
+  const cam = new THREE.Camera();
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+  quad.frustumCulled = false;
+  await Promise.all(
+    Object.entries(BINDINGS).map(async ([k, B]) => {
+      const src = await new THREE.TextureLoader().loadAsync(`assets/bindings/${k}.webp`).catch(() => null);
+      if (!src) return; // (they stay smooth)
+      src.minFilter = src.magFilter = THREE.NearestFilter;
+      src.generateMipmaps = false;
+      const n = src.image.width;
+      const to = new THREE.WebGLRenderTarget(n, n, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
+      quad.material = new THREE.ShaderMaterial({
+        uniforms: { src: { value: src }, k: { value: (B.height * n) / (2 * B.tile) / SLOPE }, px: { value: 1 / n } },
+        vertexShader: 'varying vec2 u;\nvoid main() { u = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        fragmentShader: `uniform sampler2D src;
+uniform float k;
+uniform float px;
+varying vec2 u;
+float h(vec2 d) { vec2 q = fract(u + d * px); return texture2D(src, vec2(q.x, 0.5 + 0.5 * q.y)).r; }
+void main() {
+  vec2 g = vec2(h(vec2(1.0, 0.0)) - h(vec2(-1.0, 0.0)), h(vec2(0.0, 1.0)) - h(vec2(0.0, -1.0))) * k;
+  gl_FragColor = vec4(0.5 + 0.5 * g, texture2D(src, vec2(u.x, 0.5 * u.y)).r, h(vec2(0.0)));
+}`,
+        depthTest: false,
+        depthWrite: false,
+      });
+      const was = renderer.getRenderTarget();
+      renderer.setRenderTarget(to);
+      renderer.render(quad, cam);
+      renderer.setRenderTarget(was);
+      quad.material.dispose();
+      src.dispose();
+      maps[k].map.value = to.texture;
+      if (ready) ready();
+    }),
+  );
 }
 
-// Bindings modelled thread by thread in Blender (tools/blender/weave.py) and rendered into the same two maps,
-// in the same layout and tile, as makeBindingTextures draws them.
-const BAKED = {
-  cloth: { slope: 'assets/bindings/cloth-slope.png', detail: 'assets/bindings/cloth-detail.png' },
-};
-const bakedListeners = [];
-/** Call `fn` when baked binding maps arrive (the scene should be drawn again). */
-export function onBindingMapsLoaded(fn) {
-  bakedListeners.push(fn);
-}
-async function loadBaked(kt, urls) {
-  try {
-    const load = async (url) => {
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = url;
-      await img.decode();
-      return img;
-    };
-    const [slope, detail] = await Promise.all([load(urls.slope), load(urls.detail)]);
-    for (const [tex, img] of [
-      [kt.slope, slope],
-      [kt.detail, detail],
-    ]) {
-      tex.dispose(); // (a new image into an uploaded texture needs fresh storage)
-      tex.image = img;
-      tex.needsUpdate = true;
-    }
-    for (const fn of bakedListeners) fn();
-  } catch {
-    /* the drawn cloth stays */
-  }
-}
+// ------------------------------------------------------------------ the shader
+const VERT = /* glsl */ `
+attribute float folioOcc; // what a spine's own folds take of the light (book3d.js)
+varying vec3 vP;
+varying vec3 vN;
+varying vec2 vUv;
+varying float vOcc;
+#ifdef TINTED
+attribute vec3 color;
+varying vec3 vTint;
+#endif
+#ifdef GROUND
+varying vec4 vClip;
+#endif
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vP = w.xyz;
+  vN = mat3(modelMatrix) * normal;
+  vUv = uv;
+  vOcc = folioOcc;
+#ifdef TINTED
+  vTint = color;
+#endif
+  gl_Position = projectionMatrix * viewMatrix * w;
+#ifdef GROUND
+  vClip = gl_Position;
+#endif
+}`;
 
-// shared by every binding: the room's light level (a burning candle dims it)
-const shared = {
-  roomLight: { value: 1 },
-  bindRake: { value: 0.55 },
-};
-export function setBindingRoomLight(k) {
-  shared.roomLight.value = k;
-  shared.bindRake.value = 0.55 * k;
+const FRAG = /* glsl */ `
+varying vec3 vP;
+varying vec3 vN;
+varying vec2 vUv;
+varying float vOcc;
+#ifdef TINTED
+varying vec3 vTint;
+#endif
+${COMMON}
+${ROOM_GLSL}
+${ROOM_LIGHT_GLSL}
+uniform vec3 tint;
+uniform float opacity;
+uniform sampler2D art;
+uniform vec2 artPx; // one of its pixels
+uniform vec2 artRepeat;
+uniform sampler2D skin;
+uniform vec2 face; // the size of the face its uv spans (cm)
+uniform float tile;
+uniform vec4 feel; // relief, tone, rough, gloss
+uniform vec3 more; // fuzz, wear, metal
+#ifdef GROUND
+varying vec4 vClip;
+uniform sampler2D tShare; // the light on what the books stand on, and what it mirrors of them (stage.js)
+uniform sampler2D tMirror;
+uniform vec3 levels;
+uniform vec4 ground;
+uniform vec2 lips[3];
+#endif
+vec2 brdf(float f0, float r, float nv) { // the share of the room a surface mirrors (Karis)
+  vec4 q = r * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+  float a = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;
+  vec2 ab = vec2(-1.04, 1.04) * a + q.zw;
+  return vec2(ab.x, ab.y);
 }
+void main() {
+  vec3 N = normalize(vN);
+  if (!gl_FrontFacing) N = -N;
+  vec3 V = normalize(cameraPosition - vP);
+  vec2 cm = vUv * face;
+  vec4 a = texture2D(art, vUv * artRepeat);
+  vec3 base = tint * a.rgb;
+#ifdef TINTED
+  base *= vTint;
+#endif
+  vec4 s = texture2D(skin, cm / tile, 0.7); // (a little soft: threads about as wide as a pixel would shimmer)
+  float stamp = 0.0;
+#ifdef STAMPED
+  stamp = a.a;
+#endif
+  // gold or copper foil is metal, any other colour a pigment
+  float metal = stamp * smoothstep(0.18, 0.32, base.r) * step(base.g * 1.2, base.r) * step(base.b * 1.5, base.g);
+  vec2 slope = (s.rg * 2.0 - 1.0) * ${SLOPE.toFixed(1)} * feel.x * (1.0 - 0.8 * stamp);
+#ifdef STAMPED
+  // the edge of an impression, no finer than what a pixel shows
+  vec2 e = max(artPx, fwidth(vUv));
+  vec2 d = vec2(texture2D(art, vUv + vec2(e.x, 0.0)).a - texture2D(art, vUv - vec2(e.x, 0.0)).a, texture2D(art, vUv + vec2(0.0, e.y)).a - texture2D(art, vUv - vec2(0.0, e.y)).a);
+  slope -= 0.0035 * d / (2.0 * e * face);
+#endif
+  // the face's own directions, from how its place changes across the picture
+  vec3 p1 = dFdx(vP);
+  vec3 p2 = dFdy(vP);
+  vec2 u1 = dFdx(cm);
+  vec2 u2 = dFdy(cm);
+  vec3 q2 = cross(p2, N);
+  vec3 q1 = cross(N, p1);
+  vec3 T = q2 * u1.x + q1 * u2.x;
+  vec3 B = q2 * u1.y + q1 * u2.y;
+  float k = max(dot(T, T), dot(B, B));
+  vec3 n = k > 0.0 ? normalize(N - (T * slope.x + B * slope.y) * inversesqrt(k)) : N;
+
+  base *= 1.0 + (s.b - 0.5) * 2.0 * feel.y * (1.0 - 0.8 * stamp);
+  // rubbed paler along the edges, where the grain stands proud
+  vec2 rim = min(cm, face - cm);
+  float worn = more.y * (1.0 - smoothstep(0.0, 0.22, min(rim.x, rim.y))) * smoothstep(0.45, 0.85, s.a) * (1.0 - stamp);
+  base = mix(base, base * 1.25 + 0.03, worn);
+
+  float shine = max(metal, more.z);
+  float rough = mix(mix(feel.z, 0.55, stamp), 0.24, metal);
+  vec2 gate;
+  vec3 glint;
+  vec3 E = roomLightAt(vP, n, N, V, max(rough, 0.3), gate, glint);
+  float keep = 1.0 - vOcc;
+  E *= keep;
+#ifdef BY_THE_PAGE
+  float strong = max(E.r, max(E.g, E.b));
+  E = folioAdapt(E);
+  glint *= max(E.r, max(E.g, E.b)) / max(strong, 1e-3);
+#endif
+#ifdef GROUND
+  vec4 books = vec4(0.0);
+  if (N.y > 0.05) {
+    vec2 at = vClip.xy / vClip.w * 0.5 + 0.5;
+    float px = 0.8 / float(textureSize(tShare, 0).y);
+    for (int i = 0; i < 3; i++) if (abs(at.y - lips[i].x) < px) at.y = lips[i].x + px; // (the board's front edge is crisp)
+    vec4 lay = texture2D(tShare, at);
+    vec3 on = levels * lay.r + flameC[0] * (lay.g / 400.0);
+    if (flameC[1].x + flameC[1].z > 0.0) on += flameC[1] * (lay.b / 400.0) * lampWay(vP);
+    float up = smoothstep(0.1, 0.9, N.y);
+    glint *= mix(1.0, min(1.0, (on.r + 1e-3) / (E.r + 1e-3)), up);
+    E = mix(E, on, up);
+    books = vec4(texture2D(tMirror, at).rgb * on, up * min(1.0, lay.a / max(1e-3, ground.w * pow(1.0 - abs(V.y), 5.0))));
+  }
+#endif
+  vec3 c = base * E;
+  float nv = clamp(dot(N, V), 0.02, 1.0);
+  c += E * (0.5 * base + 0.03) * more.x * pow(1.0 - nv, 3.0);
+
+  // what it mirrors, as far as the neighbours leave it to be seen
+  vec3 R = reflect(-V, n);
+  float ar = atan(R.x, R.z + 1e-5);
+  float seen = smoothstep(gate.x - 0.2, gate.x + 0.2, ar) * (1.0 - smoothstep(gate.y - 0.2, gate.y + 0.2, ar)) * keep;
+  vec3 mirror = folioRoomEnv(R, rough) * mix(0.25, 1.0, seen);
+#ifdef GROUND
+  mirror = mix(mirror, books.rgb, books.a);
+#endif
+  vec2 f = brdf(0.04, rough, nv);
+  c += (mirror * (0.04 * f.x + f.y) + 0.04 * glint) * mix(feel.w, 0.45, stamp) * (1.0 - shine);
+  if (shine > 0.0) c = mix(c, base * (0.4 * E + 0.95 * mirror + 0.8 * glint), shine);
+  gl_FragColor = vec4(folioOut(c), opacity);
+}`;
 
 /**
- * @param kind   'cloth' | 'leather'
- * @param color  binding colour (multiplies the map, if any)
- * @param faceW, faceH  size of the face its UVs span, in book units (for the grain's scale)
- * @param groove u of the hinge groove on this face (−1: none)
- * @param wear   rub the edges of this face
+ * A material for something on the shelf.
+ * @param binding 'cloth' | 'leather' | null (plain)
+ * @param color   its colour (multiplies `map`)
+ * @param map     its artwork; `stamped`: whose alpha says where it was pressed in
+ * @param face    the size its uv spans, in centimetres
+ * @param gates   what stands beside it (roomlight.makeGates)
+ * @param ground  the uniforms of the ground (stage.js), for what lies on it: it takes the books' shade from there
+ * @param byThePage it lies on the open book: beside a lamp the eye adjusts to it as to the page
  */
-export function makeBindingMaterial({ kind = 'cloth', color = 0xffffff, faceW = 16, faceH = 24, groove = -1, wear = true } = {}) {
-  const kt = kindTextures(kind);
-  const P = BINDINGS[kind];
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: P.rough, metalness: 0, normalMap: kt.slope });
+export function makeSkin({ binding = null, color = 0xffffff, map = null, stamped = false, repeat = [1, 1], face = [16, 24], rough = 0.8, gloss = 0.6, metal = 0, wear = false, tinted = false, opacity = 1, gates = OPEN, ground = null, byThePage = false } = {}) {
   const u = {
-    ...shared,
-    bindDetail: { value: kt.detail },
-    bindRepeat: { value: new THREE.Vector2(faceW / kt.tile, faceH / kt.tile) },
-    bindParams: { value: new THREE.Vector4(P.normal, P.albedo, P.rough, P.roughVar) },
-    bindWear: { value: wear ? P.wear : 0 },
-    bindGroove: { value: groove },
-    mapTexel: { value: new THREE.Vector2(1 / 768, 1 / 1024) },
+    ...roomUniforms,
+    ...roomLight,
+    ...gates,
+    ...(ground && { tShare: ground.tShare, tMirror: ground.tMirror, levels: ground.levels, ground: ground.ground, lips: ground.lips }),
+    tint: { value: new THREE.Color(color) },
+    opacity: { value: opacity },
+    art: { value: map || BLANK },
+    artPx: { value: new THREE.Vector2(1 / 768, 1 / 1024) },
+    artRepeat: { value: new THREE.Vector2(...repeat) },
+    skin: { value: LEVEL },
+    tile: { value: 1 },
+    face: { value: new THREE.Vector2(...face) },
+    feel: { value: new THREE.Vector4(0, 0, rough, gloss) },
+    more: { value: new THREE.Vector3(0, 0, metal) },
   };
-  mat.userData.u = u;
-  mat.userData.kind = kind;
-  mat.userData.face = [faceW, faceH];
-  mat.userData.wear = wear;
-  mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, u, roomUniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vBindUv;\nattribute float folioOcc;\nvarying float vBindOcc;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvBindUv = uv;\nvBindOcc = folioOcc;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-uniform sampler2D bindDetail;
-uniform vec2 bindRepeat;
-uniform vec4 bindParams;
-uniform float bindWear;
-uniform float bindGroove;
-uniform vec2 mapTexel;
-uniform float roomLight;
-uniform float bindRake;
-varying vec2 vBindUv;
-// the spine's own folds (groove, caps, hollow), baked in Blender; 0 where a mesh doesn't say
-varying float vBindOcc;
-// the room it reflects (room.js: modelled in Blender)
-${ROOM_GLSL}`,
-      )
-      .replace(
-        '#include <map_fragment>',
-        `vec2 buv = vBindUv * bindRepeat;
-vec4 bd = texture2D(bindDetail, buv);
-float stamp = 0.0;
-float foilMetal = 0.0;
-vec2 sg = vec2(0.0);
-#ifdef USE_MAP
-{
-  vec4 mc = texture2D(map, vMapUv);
-  diffuseColor.rgb *= mc.rgb;
-  stamp = mc.a;
-  vec2 e = mapTexel * 1.5;
-  sg = vec2(texture2D(map, vMapUv + vec2(e.x, 0.0)).a - texture2D(map, vMapUv - vec2(e.x, 0.0)).a,
-            texture2D(map, vMapUv + vec2(0.0, e.y)).a - texture2D(map, vMapUv - vec2(0.0, e.y)).a);
-  // gold or copper foil is metal; anything else is a pigment foil
-  vec3 lc = mc.rgb;
-  foilMetal = smoothstep(0.18, 0.32, lc.r) * step(lc.g * 1.2, lc.r) * step(lc.b * 1.5, lc.g);
-}
-#endif
-float metal = stamp * foilMetal;
-// foil is brighter than any ink can show it: lift its reflectance toward real gold
-diffuseColor.rgb = mix(diffuseColor.rgb, min(diffuseColor.rgb * 1.35, vec3(1.0)), metal);
-// the binding's own colour variation; inside a stamp the grain is pressed out of it
-diffuseColor.rgb *= mix(1.0, 0.55 + 0.9 * bd.r, bindParams.y * (1.0 - 0.8 * stamp));
-// the walls of an impression catch less light
-diffuseColor.rgb *= 1.0 - 0.3 * clamp(length(sg) * 1.4, 0.0, 1.0);
-// the hinge groove a few millimetres in from the spine
-float gT = bindGroove >= 0.0 ? (vBindUv.x - bindGroove) / 0.011 : 9.0;
-diffuseColor.rgb *= 1.0 - 0.14 * exp(-gT * gT);
-// edges and corners rubbed paler where the grain stands proud
-float bEdge = min(min(vBindUv.x, 1.0 - vBindUv.x), min(vBindUv.y, 1.0 - vBindUv.y));
-float bWear = bindWear * (1.0 - smoothstep(0.0, 0.016, bEdge)) * smoothstep(0.4, 0.8, bd.b) * (1.0 - stamp);
-diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.3 + 0.035, bWear);`,
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `float roughnessFactor = clamp(bindParams.z + (bd.g - 0.5) * bindParams.w * 2.0 - bWear * 0.15, 0.18, 1.0);
-roughnessFactor = mix(roughnessFactor, mix(0.46, 0.28, foilMetal), stamp);`,
-      )
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metal * 0.95;')
-      .replace(
-        '#include <normal_fragment_maps>',
-        `vec3 bindN0 = normal;
-{
-  vec2 g = (texture2D(normalMap, buv).xy * 2.0 - 1.0) * bindParams.x * (1.0 - 0.72 * stamp);
-  g += sg * 1.5; // pressed in: the surface dips toward the inside of every letter
-  g.x += -2.0 * gT * exp(-gT * gT) * 0.35;
-  float ar = bindRepeat.y / bindRepeat.x; // three's tangent frame is scaled per uv unit
-  g *= vec2(max(1.0, 1.0 / ar), max(1.0, ar));
-  normal = normalize(tbn * vec3(g, 1.0));
-}`,
-      )
-      .replace(
-        '#include <lights_fragment_begin>',
-        `// The key light is large and sits nearly behind the camera: a glossy binding would mirror it back as a
-// grey veil over its colour. Lights see a broader, weaker lobe on cloth and leather (foil keeps its own);
-// the binding's real gloss still shows in the room it reflects (below).
-float bindRoughEnv = material.roughness;
-material.roughness = max(material.roughness, mix(0.74, 0.0, metal));
-material.specularColor *= mix(0.6, 1.0, metal);
-#include <lights_fragment_begin>`,
-      )
-      .replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>
-{
-  // the room's light reaches into a fold only partly, the key light a little less too
-  float bindAO = 1.0 - vBindOcc;
-  reflectedLight.indirectDiffuse *= bindAO;
-  reflectedLight.directDiffuse *= mix(1.0, bindAO, 0.45);
-  reflectedLight.directSpecular *= bindAO;
-}
-{
-  // the room in glossy spots (foil, leather), with the right Fresnel and roughness
-  vec3 rv = reflect(-geometryViewDir, normal);
-  vec3 rw = (vec4(rv, 0.0) * viewMatrix).xyz; // into the world, where the room is
-  // (dielectrics only a little of it: the scene's ambient already stands for most of the room's light)
-  vec3 env = folioRoomEnv(rw, bindRoughEnv) * mix(0.3, 1.3, metal) * (1.0 - vBindOcc);
-  reflectedLight.indirectSpecular += env * EnvironmentBRDF(normal, geometryViewDir, material.specularColor, material.specularF90, bindRoughEnv);
-  // a faint light skimming from the upper left: only the relief it picks out
-  vec3 R = normalize(vec3(-0.62, 0.62, 0.48));
-  reflectedLight.directDiffuse += material.diffuseColor * bindRake * (dot(normal, R) - dot(bindN0, R)) * RECIPROCAL_PI * 2.0;
-  // …and the glints it puts on the grain's tops (how a dark leather shows its pebbles)
-  vec3 Hr = normalize(R + geometryViewDir);
-  float a2 = pow4(max(bindRoughEnv, 0.08));
-  float shin = 2.0 / a2 - 2.0;
-  float sp = (pow(max(dot(normal, Hr), 0.0), shin) - pow(max(dot(bindN0, Hr), 0.0), shin)) * (shin + 2.0) / 8.0;
-  reflectedLight.directSpecular += material.specularColor * sp * bindRake * 5.0;
-}`,
-      );
-  };
-  mat.customProgramCacheKey = () => 'folio-binding-3';
-  return mat;
+  const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: VERT, fragmentShader: FRAG, defines: { ...(tinted && { TINTED: 1 }), ...(stamped && { STAMPED: 1 }), ...(ground && { GROUND: 1 }), ...(byThePage && { BY_THE_PAGE: 1 }) }, transparent: opacity < 1, depthWrite: opacity >= 1 });
+  m.userData.wear = wear;
+  Object.defineProperty(m, 'color', { get: () => u.tint.value }); // (as three's own materials have it)
+  if (binding) setBindingKind(m, binding);
+  return m;
 }
 
 /** Put a material into cloth or leather. */
-export function setBindingKind(mat, kind) {
-  const u = mat.userData.u;
-  if (!u || mat.userData.kind === kind) return;
-  const kt = kindTextures(kind);
-  const P = BINDINGS[kind];
-  mat.userData.kind = kind;
-  mat.normalMap = kt.slope;
-  mat.roughness = P.rough;
-  u.bindDetail.value = kt.detail;
-  const [w, h] = mat.userData.face;
-  u.bindRepeat.value.set(w / kt.tile, h / kt.tile);
-  u.bindParams.value.set(P.normal, P.albedo, P.rough, P.roughVar);
-  u.bindWear.value = mat.userData.wear ? P.wear : 0;
+export function setBindingKind(m, kind) {
+  if (m.userData.kind === kind) return;
+  m.userData.kind = kind;
+  const B = BINDINGS[kind];
+  const u = m.uniforms;
+  u.skin = maps[kind].map; // (shared: it fills in when the picture has arrived)
+  u.tile.value = B.tile;
+  u.feel.value.set(B.relief, B.tone, B.rough, B.gloss);
+  u.more.value.set(B.fuzz, m.userData.wear ? B.wear : 0, 0);
 }
 
-/** Set (or clear) the artwork + stamp texture of a binding material. */
-export function setBindingArt(mat, tex) {
-  const had = !!mat.map;
-  mat.map = tex || null;
-  if (tex && tex.image) mat.userData.u.mapTexel.value.set(1 / tex.image.width, 1 / tex.image.height);
-  if (had !== !!tex) mat.needsUpdate = true;
+/** Set (or clear) the artwork of a material. */
+export function setBindingArt(m, tex) {
+  m.uniforms.art.value = tex || BLANK;
+  if (tex && tex.image) m.uniforms.artPx.value.set(1 / tex.image.width, 1 / tex.image.height);
 }

@@ -3,14 +3,12 @@
 import * as THREE from 'three';
 import { Shelf, SHELF_Z } from './shelf.js';
 import { Reader } from './reader.js';
-import { Candle } from './candle.js';
 import { Lighting } from './lighting.js';
-import { OilLamp, DeskLamp } from './lamps.js';
-import { Fireside } from './fireside.js';
-import { SunWindow, RainWindow } from './window.js';
-import { setPaperRoomLight } from './leaf.js';
-import { setBindingRoomLight, setDefaultBinding, onBindingMapsLoaded } from './binding.js';
-import { loadRoom, onRoomLoaded, roomUniforms } from './room.js';
+import { Palette } from './palette.js';
+import { Stage } from './stage.js';
+import { LampShow } from './lampshow.js';
+import { edgesPicture } from './bookmats.js';
+import { loadBindings, setDefaultBinding } from './binding.js';
 import { restyleBookMaterials } from './book3d.js';
 import { UI } from './ui.js';
 import { Magnifier } from './magnifier.js';
@@ -19,13 +17,11 @@ import { importFiles, exportAnnotated, folderShelves, filesFromDrop } from './li
 import { openPdf, samplePaperTone } from './pdfdoc.js';
 import { GROUPS, ORDERS, layout as arrangeLayout, sortBooks, loadShelves, saveShelves, reconcileShelves, newShelfId, seedManualOrder, orderBetween } from './arrange.js';
 import {
-  makeGrainTexture,
-  makeDeferredPaperTextures,
-  makePageEdgeTexture,
   makeMarksTexture,
   luminance,
 } from './textures.js';
-import { resolvePaper, loadLibraryPaper, saveLibraryPaper, loadLivingWear, saveLivingWear } from './paper.js';
+import { PaperMaps } from './papermaps.js';
+import { reliefOf, resolvePaper, loadLibraryPaper, saveLibraryPaper, loadLivingWear, saveLivingWear } from './paper.js';
 import { clamp, lerp } from './anim.js';
 
 const DEG = Math.PI / 180;
@@ -124,18 +120,11 @@ class App {
     this.ui = new UI(this);
     this.shelf = new Shelf(this);
     this.reader = new Reader(this);
-    this.lighting = new Lighting(this, {
-      candle: (a) => new Candle(a),
-      oil: (a) => new OilLamp(a),
-      desk: (a) => new DeskLamp(a),
-      fire: (a) => new Fireside(a),
-      sun: (a) => new SunWindow(a),
-      rain: (a) => new RainWindow(a),
-    });
+    this.lighting = new Lighting(this);
     this.ui.setLightIcon(this.lighting.choice);
     this.magnifier = new Magnifier();
     this.shelf.onSelect = (e) => this.onSelect(e);
-    this.ui.setTheme(this.theme, null);
+    this.setTheme(null, true);
     this.ui.setSortLabel(this.arrangeLabel());
     this.shelf.onRowChange = (row) => this.onRowChange(row);
     this.shelf.setPlank(this.plank, this.theme === 'dark');
@@ -146,6 +135,7 @@ class App {
     this.ui.syncLight(this.lighting);
     store.persist();
     requestAnimationFrame((t) => this.frame(t));
+    setTimeout(() => this.reader.warm(), 1500); // the open book's parts and shaders, before the first one opens
   }
 
   // ================================================================= renderer & scene
@@ -153,16 +143,24 @@ class App {
     const r = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     r.setClearColor(0x000000, 0);
-    r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.VSMShadowMap;
-    r.localClippingEnabled = true; // the oil lamp's oil level
     r.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer = r;
     this.maxAniso = Math.min(8, r.capabilities.getMaxAnisotropy());
-    this.canvas.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      this.ui && this.ui.toast('Graphics were reset — reload if the shelf looks empty');
-    });
+    this.canvas.addEventListener('webglcontextlost', (e) => e.preventDefault()); // (it comes back)
+    this.canvas.addEventListener('webglcontextrestored', () => this.repaint());
+  }
+
+  /**
+   * The system took the graphics chip away for a while, as an iPad may from an app in the background. What is still in
+   * memory three.js sends again by itself; this draws again what was only kept on the chip.
+   */
+  repaint() {
+    loadBindings(this.renderer, () => this.invalidate());
+    this.shared.paper.restore();
+    this.lighting.beams.restore();
+    this.stage.stale = true;
+    this.reader.repaint();
+    this.invalidate();
   }
 
   initScene() {
@@ -171,56 +169,19 @@ class App {
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 1, 1200);
     this.cameraBase = new THREE.Vector3(0, 0, 54);
 
-    this.ambient = new THREE.AmbientLight(0xf1f3f9, 1.15); // a touch cool, like daylight from the room
-    scene.add(this.ambient);
-    const key = new THREE.DirectionalLight(0xfffaf4, 2.1);
-    key.castShadow = true;
-    // VSM: soft blurred silhouettes like the reference; 1024² keeps the blur pass cheap on tablets
-    key.shadow.mapSize.set(1024, 1024);
-    key.shadow.radius = 8;
-    key.shadow.blurSamples = 12;
-    key.shadow.bias = -0.0004;
-    key.shadow.normalBias = 0.02;
-    this.key = key;
-    this.keyDir = new THREE.Vector3(-0.09, 0.2, 1).normalize();
-    scene.add(key);
-    scene.add(key.target);
-    const fill = new THREE.DirectionalLight(0xe9eefc, 0.55);
-    this.fill = fill;
-    // the room's own light levels; a reading light dims or tints them
-    this.lightBase = { ambient: 1.15, key: 2.1, fill: 0.55 };
-    fill.position.set(40, 8, 30);
-    scene.add(fill);
-
-    // the wall behind the books only shows shadows
-    this.shadowMat = new THREE.ShadowMaterial({ color: 0x0a0a12, opacity: 0.3 });
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(900, 600), this.shadowMat);
-    wall.position.z = -54.5;
-    wall.receiveShadow = true;
-    scene.add(wall);
-    this.wall = wall;
+    this.palette = new Palette();
+    this.stage = new Stage(this); // what the books stand on
+    scene.add(this.stage.mesh);
+    this.lamps = new LampShow(this); // the candle and the lamps
+    scene.add(this.lamps.group);
 
     // shared textures / materials
-    const edge = makePageEdgeTexture();
-    const grain = makeGrainTexture();
-    const paper = makeDeferredPaperTextures();
+    const redraw = () => this.invalidate();
+    // (a paper's picture loads when a book opens, or once you rest on a book on the shelf: onSelect)
+    const paper = new PaperMaps(this.renderer, { aniso: this.maxAniso, changed: redraw, relief: reliefOf });
     paper.marks = makeMarksTexture(); // foxing, soil, a deckled edge (paper.js)
-    paper.onReady = () => this.invalidate();
-    // (a paper's maps load when a book opens, or once you rest on a book on the shelf: onSelect)
-    paper.repeat = new THREE.Vector2(1.5, 2.25);
-    onBindingMapsLoaded(() => this.invalidate()); // the cloth baked in Blender has arrived
-    onRoomLoaded(() => this.invalidate()); // and the room the books reflect
-    loadRoom();
-    this.shared = {
-      grain,
-      paper,
-      edgeMat: new THREE.MeshLambertMaterial({ map: edge, color: 0xffffff }),
-      paperMat: new THREE.MeshLambertMaterial({ color: 0xedece7 }),
-    };
-    // stack edges should never z-fight with the leaves resting on them
-    this.shared.paperMat.polygonOffset = true;
-    this.shared.paperMat.polygonOffsetFactor = 2;
-    this.shared.paperMat.polygonOffsetUnits = 2;
+    loadBindings(this.renderer, redraw); // cloth and leather
+    this.shared = { paper, edges: edgesPicture(this.maxAniso, redraw) };
   }
 
   get width() {
@@ -250,21 +211,7 @@ class App {
     this.cameraBase.set(0, yOff, SHELF_Z + dist);
     this.camera.position.copy(this.cameraBase);
     this.camera.updateProjectionMatrix();
-    // shadow camera covers what is visible on the wall
-    const wallDist = this.cameraBase.z + 54.5;
-    const visH = 2 * tanH * wallDist;
-    const visW = visH * aspect;
-    const sc = this.key.shadow.camera;
-    const half = Math.max(visW, visH) / 2 + 8;
-    sc.left = -half;
-    sc.right = half;
-    sc.top = half;
-    sc.bottom = -half;
-    sc.near = 1;
-    sc.far = 260;
-    sc.updateProjectionMatrix();
-    this.key.target.position.set(0, yOff, -45);
-    this.key.position.copy(this.key.target.position).addScaledVector(this.keyDir, 120);
+    if (this.stage) this.stage.stale = true;
     this.magnifier && this.magnifier.setSize(w, h, this.renderer.getPixelRatio(), this.renderer.capabilities.maxTextureSize);
     if (this.ui) this.ui.measureTitles();
     if (this.reader) this.reader.resize();
@@ -278,7 +225,6 @@ class App {
 
   invalidate() {
     this.dirty = Math.max(this.dirty, 2);
-    this.shadowsStale = true;
   }
 
   // ================================================================= library
@@ -657,7 +603,14 @@ class App {
     const type = this.paperFor(entry.meta).type;
     this.paperPrepT = setTimeout(() => this.shared.paper.prepare(type), 2500);
     this.ui.setNow(entry.meta);
-    if (this.theme === 'color') this.ui.setTheme('color', entry.look);
+    if (this.theme === 'color') this.setTheme(entry.look);
+  }
+
+  /** The theme's colours, or a book's ('color'). */
+  setTheme(look, now = false) {
+    this.ui.setTheme(this.theme);
+    this.palette.set(this.theme, look, now);
+    this.invalidate();
   }
 
   cycleTheme() {
@@ -665,11 +618,8 @@ class App {
     this.theme = THEMES[(i + 1) % THEMES.length];
     setPref('theme', this.theme);
     const e = this.shelf.entries[this.shelf.selected];
-    this.ui.setTheme(this.theme, this.reader.isOpen ? this.reader.entry.look : e && e.look);
-    this.shadowMat.opacity = this.theme === 'light' ? 0.3 : this.theme === 'dark' ? 0.7 : 0.5;
+    this.setTheme(this.reader.isOpen ? this.reader.entry.look : e && e.look);
     this.shelf.setPlank(this.plank, this.theme === 'dark');
-    this.lightBase.ambient = this.theme === 'dark' ? 1.0 : 1.15;
-    this.invalidate();
   }
 
   selectBook(id) {
@@ -710,7 +660,7 @@ class App {
 
   async onReaderClosed(entry) {
     if (this.magnifier.enabled) this.toggleMagnifier();
-    if (this.theme === 'color') this.ui.setTheme('color', this.shelf.entries[this.shelf.selected]?.look);
+    if (this.theme === 'color') this.setTheme(this.shelf.entries[this.shelf.selected]?.look);
     if (this.pending && this.pending.remove) {
       const meta = this.pending.remove;
       this.pending = null;
@@ -757,7 +707,7 @@ class App {
     const e = this.shelf.all.get(meta.id);
     if (e) e.look = look;
     this.updateMeta(meta, { retexture: true });
-    if (this.theme === 'color') this.ui.setTheme('color', look);
+    if (this.theme === 'color') this.setTheme(look);
   }
 
   /** Bind every book in cloth or leather, and new books too. */
@@ -1065,8 +1015,8 @@ class App {
   }
 
   onPointerDown(e) {
-    if (this.reader.isOpen && this.ui.chromeHidden && (e.clientY < 70 || e.clientY > this.height - 90)) {
-      this.ui.pokeChrome(); // a touch at the top or bottom edge brings the bars back
+    if (this.reader.isOpen && this.ui.chromeHidden && (e.clientY < 70 || e.clientY > this.height - 90) && !this.reader.hitBook(e.clientX, e.clientY)) {
+      this.ui.pokeChrome(); // a touch at the top or bottom edge brings the bars back (but a page's corner is there to be taken hold of)
       return;
     }
     try {
@@ -1338,13 +1288,6 @@ class App {
     }
   }
 
-  /** The reading light's mix of the room, passed on to the paper's and the bindings' own lights. */
-  onRoomLight(keyK, ambientK) {
-    setPaperRoomLight(this.shared.paper, keyK);
-    setBindingRoomLight(ambientK);
-    roomUniforms.roomLevel.value = ambientK; // the reflected room is lit as the room is
-  }
-
   /** The candle (kept for scripts and old tests). */
   get candle() {
     return this.lighting.candle;
@@ -1357,13 +1300,16 @@ class App {
   /** Debug/testing: step the simulation by `sec` seconds without waiting for frames. */
   advance(sec, step = 1 / 60) {
     const n = Math.max(1, Math.round(sec / step));
+    this.stepping = true; // (work that is spread over frames is done at once)
     for (let i = 0; i < n; i++) {
       const dt = sec / n;
       this.clock += dt;
       this.shelf.update(dt);
       this.reader.update(dt, this.clock);
-      this.lighting.update(dt, this.camera);
+      this.lighting.update(dt);
+      this.palette.update(dt, this.lighting.evening);
     }
+    this.stepping = false;
     this.invalidate();
   }
 
@@ -1379,9 +1325,9 @@ class App {
     let busy = false;
     if (this.shelf.update(dt)) busy = true;
     if (this.reader.update(dt, this.clock)) busy = true;
-    if (busy) this.shadowsStale = true; // the shelf or the book moved: what casts shadows has moved
     if (this.magnifier.enabled && this.magnifier.update(dt)) busy = true;
-    const lightFps = this.lighting.update(dt, this.camera);
+    const lightFps = this.lighting.update(dt);
+    if (this.palette.update(dt, this.lighting.evening)) busy = true;
     if (this.lighting.candleLit && t - (this.lightUiT || 0) > 0.5) {
       this.lightUiT = t;
       this.ui.syncLight(this.lighting);
@@ -1410,17 +1356,9 @@ class App {
       cam.zoom = z;
       cam.position.set(this.cameraBase.x + px, this.cameraBase.y + py, this.cameraBase.z);
       cam.updateProjectionMatrix();
+      this.stage.stale = true;
       busy = true;
     }
-    // softer shadows on the shelf, crisper ones under a turning leaf
-    const wantRadius = this.reader.isOpen && this.reader.phase === 'reading' ? 3 : 8;
-    if (this.key.shadow.radius !== wantRadius) {
-      this.key.shadow.radius += (wantRadius - this.key.shadow.radius) * Math.min(1, dt * 4);
-      if (Math.abs(this.key.shadow.radius - wantRadius) < 0.05) this.key.shadow.radius = wantRadius;
-      busy = true;
-      this.shadowsStale = true;
-    }
-
     if (busy) this.dirty = Math.max(this.dirty, 2);
     // a light alone needs only the frames it asks for (a flame 30 a second, leaves 20, a lamp none):
     // kinder to the battery during a long sitting
@@ -1428,33 +1366,15 @@ class App {
     if (this.dirty > 0) {
       this.lastRenderT = t;
       this.dirty--;
-      this.refreshShadows(t);
+      this.lighting.beforeRender(this.renderer);
+      this.lamps.update();
+      this.reader.beforeRender(this.renderer, cam);
+      this.stage.render(this.renderer, cam);
       if (this.magnifier.enabled && this.reader.isOpen) this.magnifier.render(this.renderer, this.scene, cam);
       else this.renderer.render(this.scene, cam);
     }
   }
 }
-
-/**
- * Shadow maps are drawn (and, VSM, blurred twice) per light; most frames don't need them redrawn. A light alone
- * (a flame's flicker, a window's leaves) changes only colour and brightness, so its frames reuse the shadows. They
- * are redrawn when something that casts them moves (the shelf, the book, a leaf: `shadowsStale`), when a light
- * moves (each light on its own), every frame while a light comes on or goes out (a candle rising into place), and
- * twice a second during a sitting (a candle burning down).
- */
-App.prototype.refreshShadows = function (t) {
-  const all = this.shadowsStale || this.lighting.shaping || t - (this.shadowT || 0) > 0.5;
-  if (all) this.shadowT = t;
-  this.shadowsStale = false;
-  for (const l of [this.key, ...this.lighting.shadowLights()]) {
-    l.shadow.autoUpdate = false;
-    const p = l.position;
-    const q = l.target ? l.target.position : p;
-    const sig = `${p.x.toFixed(3)},${p.y.toFixed(3)},${p.z.toFixed(3)},${q.x.toFixed(3)},${q.y.toFixed(3)},${q.z.toFixed(3)},${l.shadow.radius.toFixed(2)}`;
-    if (all || sig !== l.userData.shadowSig) l.shadow.needsUpdate = true;
-    l.userData.shadowSig = sig;
-  }
-};
 
 const app = new App();
 window.folio = app;

@@ -66,9 +66,6 @@
 :root {
   --bg: #e8e7e0;
   --fg: #191715;
-  --muted: rgba(25, 23, 21, 0.45);
-  --rule: rgba(25, 23, 21, 0.9);
-  --soft: rgba(25, 23, 21, 0.08);
   --bar-bg: transparent;
   --pill-bg: rgba(30, 28, 25, 0.74);
   --pill-fg: #f4f1ea;
@@ -86,17 +83,21 @@
 body[data-theme='dark'] {
   --bg: #000000;
   --fg: #f7f7ef;
-  --muted: rgba(247, 247, 239, 0.45);
-  --rule: rgba(247, 247, 239, 0.85);
-  --soft: rgba(247, 247, 239, 0.1);
   --pill-bg: rgba(247, 247, 239, 0.16);
   --pill-fg: #f7f7ef;
   color-scheme: dark;
 }
+/* (--bg and --fg are eased by palette.js as the theme changes or a lamp comes on) */
+body {
+  --muted: color-mix(in srgb, var(--fg) 47%, transparent);
+  --rule: color-mix(in srgb, var(--fg) 87%, transparent);
+  --soft: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+body[data-night] {
+  --pill-bg: rgba(20, 14, 9, 0.6);
+  color-scheme: dark;
+}
 body[data-theme='color'] {
-  --muted: color-mix(in srgb, var(--fg) 50%, transparent);
-  --rule: color-mix(in srgb, var(--fg) 85%, transparent);
-  --soft: color-mix(in srgb, var(--fg) 12%, transparent);
   --bar-bg: color-mix(in srgb, var(--bg) 70%, black 30%);
   --pill-bg: color-mix(in srgb, var(--bg) 55%, black 45%);
   --pill-fg: var(--fg);
@@ -113,7 +114,6 @@ body {
   overflow: hidden;
   background: var(--bg);
   color: var(--fg);
-  transition: background-color 0.6s ease, color 0.6s ease;
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
   overscroll-behavior: none;
@@ -603,43 +603,6 @@ body[data-mode='reading'] #marquee .t.on .ti {
 }
 
 /* ---------------------------------------------------------------- reading lights */
-/* behind the 3D canvas: the room dims to the light's mood, its light pools on the wall, a window's
-   pattern falls on the wall, lightning flashes */
-#room-dim,
-#room-glow,
-#room-flash,
-#room-wall {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  opacity: 0;
-}
-#room-wall {
-  width: 100%;
-  height: 100%;
-  mix-blend-mode: soft-light;
-}
-#room-dim {
-  --d1: rgba(26, 18, 10, 0.34);
-  --d2: rgba(14, 9, 4, 0.5);
-  --dx: 50%;
-  background: radial-gradient(ellipse at var(--dx) 55%, var(--d1), var(--d2));
-}
-#room-glow {
-  --gx: 50%;
-  --gy: 50%;
-  --g1: rgba(255, 176, 96, 0.95);
-  --g2: rgba(255, 150, 70, 0.42);
-  --gr: 30vmin;
-  background: radial-gradient(circle at var(--gx) var(--gy), var(--g1) 0, var(--g2) calc(var(--gr) * 0.3), rgba(255, 130, 50, 0.12) var(--gr), rgba(255, 120, 40, 0) calc(var(--gr) * 1.95));
-  mix-blend-mode: soft-light;
-}
-#room-flash {
-  z-index: 2;
-  background: rgba(225, 232, 255, 0.55);
-  mix-blend-mode: screen;
-}
 #light-pop {
   position: fixed;
   top: calc(var(--safe-t) + 80px);
@@ -1033,7 +996,7 @@ body[data-mode='reading'] #marquee .t.on .ti {
   display: flex;
   flex-direction: column;
   transform: translateX(0);
-  transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.1, 1), background-color 0.6s ease;
+  transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.1, 1);
   padding-top: var(--safe-t);
   padding-bottom: var(--safe-b);
 }
@@ -1469,7 +1432,6 @@ body[data-mode='reading'][data-chrome='hidden'] #readerbar * {
   margin-bottom: 6px;
 }
 /* the notes that used to explain things, and the reading lights' names (their buttons are named) */
-#lp-note,
 #ip-note,
 #ap-note,
 .lp-choices span {

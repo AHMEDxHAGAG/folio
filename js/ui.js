@@ -1,7 +1,7 @@
 // DOM overlay: title marquee, footer, reader bar, go-to popover, details / index panel, toasts.
 
 import { ICON, iconize, iconLabel } from './icons.js';
-import { CLOTHS, themePalette } from './textures.js';
+import { CLOTHS } from './textures.js';
 import { clamp } from './anim.js';
 import * as store from './store.js';
 import { BINDINGS, bindingKind, defaultBinding, setDefaultBinding } from './binding.js';
@@ -303,20 +303,10 @@ export class UI {
     iconize($('sort-btn'), 'sort', `Arrange the shelf: ${label.toLowerCase()}`);
   }
 
-  setTheme(theme, look) {
+  /** (the colours themselves: palette.js) */
+  setTheme(theme) {
     this.body.dataset.theme = theme;
-    const btn = $('theme-btn');
-    btn.setAttribute('aria-label', `Theme: ${theme}`);
-    if (theme === 'color' && look) {
-      const { bg, fg } = themePalette(look);
-      this.body.style.setProperty('--bg', bg);
-      this.body.style.setProperty('--fg', fg);
-    } else {
-      this.body.style.removeProperty('--bg');
-      this.body.style.removeProperty('--fg');
-    }
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = getComputedStyle(this.body).getPropertyValue('--bg').trim() || '#e8e7e0';
+    $('theme-btn').setAttribute('aria-label', `Theme: ${theme}`);
   }
 
   setReading(on) {
@@ -536,7 +526,6 @@ export class UI {
     const id = L.choice;
     const def = LIGHTS[id];
     $('light-pop').querySelectorAll('[data-light]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.light === id)));
-    $('lp-note').textContent = def.note;
     const rows = { warmth: !!def.warmth, time: !!def.time, clock: !!def.time, brightness: true, side: true, liveliness: !!def.liveliness };
     $('light-pop').querySelectorAll('.ip-row').forEach((r) => (r.hidden = !rows[r.dataset.k]));
     const range = (k, [lo, hi]) => {
@@ -572,7 +561,7 @@ export class UI {
     }
     $('lp-brightness-v').textContent = pct(s.brightness);
     if (s.liveliness != null) $('lp-liveliness-v').textContent = s.liveliness < 0.03 ? 'Still' : pct(s.liveliness);
-    $('light-pop').querySelectorAll('[data-side]').forEach((b) => b.setAttribute('aria-checked', String(parseInt(b.dataset.side, 10) === (s.side >= 0 ? 1 : -1))));
+    $('light-pop').querySelectorAll('[data-side]').forEach((b) => b.setAttribute('aria-checked', String(parseInt(b.dataset.side, 10) === this.app.lighting.sideOf(id))));
   }
 
   setLightIcon(id) {

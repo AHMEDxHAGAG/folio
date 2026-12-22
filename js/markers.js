@@ -3,7 +3,7 @@
 // edge so they don't hide one another; tapping one twice goes to its page.
 
 import * as THREE from 'three';
-import { stackProfile } from './book3d.js';
+import { makeSkin } from './binding.js';
 
 export const FLAG = { W: 1.05, H: 1.5, STUCK: 0.62, T: 0.035, LIFT: 0.55 };
 export const BOOKMARK_TONE = '#cf4a2d';
@@ -29,22 +29,14 @@ export function flagsOf(meta) {
 // ------------------------------------------------------------------ flag meshes
 const FLAG_GEO = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 const matCache = new Map();
-function flagMaterial(tone, kind) {
-  const key = kind + tone;
-  if (!matCache.has(key)) {
-    const paper = kind === 'bookmark';
-    matCache.set(
-      key,
-      new THREE.MeshStandardMaterial({ color: tone, roughness: paper ? 0.8 : 0.38, metalness: 0, transparent: !paper, opacity: paper ? 1 : 0.9 }),
-    );
-  }
-  return matCache.get(key);
+function flagMaterial(tone) {
+  if (!matCache.has(tone)) matCache.set(tone, makeSkin({ color: tone, rough: 0.7, byThePage: true }));
+  return matCache.get(tone);
 }
 
 export function makeFlagMesh(flag) {
-  const m = new THREE.Mesh(FLAG_GEO, flagMaterial(flag.tone, flag.kind));
+  const m = new THREE.Mesh(FLAG_GEO, flagMaterial(flag.tone));
   m.matrixAutoUpdate = false;
-  m.castShadow = true;
   m.renderOrder = 3;
   m.userData.flag = flag;
   m.userData.lift = 0;
@@ -164,16 +156,6 @@ export function shelfFlagMesh(d, flags, lifted = null) {
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx);
   const mesh = new THREE.Mesh(g, SHELF_FLAG_MAT);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
   return { mesh, items };
 }
-const SHELF_FLAG_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0 });
-
-/** Height of a stack's layer `frac` (0 bottom … 1 top) at distance x from the gutter, and its slope there. */
-export function layerAt(h, o, Wp, frac, x) {
-  const prof = stackProfile(h, o, Wp);
-  const z = frac * prof(x);
-  const dz = (frac * (prof(x + 0.05) - prof(Math.max(0, x - 0.05)))) / (x > 0.05 ? 0.1 : 0.05 + x);
-  return { z, dz };
-}
+const SHELF_FLAG_MAT = makeSkin({ tinted: true, rough: 0.7 });
