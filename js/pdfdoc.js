@@ -2,6 +2,7 @@
 // (keeps memory flat on iPad), read metadata/outline, analyse cover colours.
 
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
+import { onRight } from './leaves.js';
 
 const base = new URL('../vendor/pdfjs/', import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
@@ -282,10 +283,10 @@ export function toneOf(samples) {
 }
 
 /**
- * How far page n's text stays clear of the spine: its inner margin, as a share of the page's width (0 … ⅓), or null if it
+ * How far a page's text stays clear of the spine: its inner margin, as a share of the page's width (0 … ⅓), or null if it
  * has too little text to tell. Letters are told from a scan's shadow in the fold by how they come and go down the page.
  */
-export function innerMargin(canvas, n) {
+export function innerMargin(canvas, right) {
   const w = 160;
   const h = Math.max(40, Math.round((w * canvas.height) / canvas.width));
   const c = document.createElement('canvas');
@@ -301,7 +302,7 @@ export function innerMargin(canvas, n) {
   const ink = new Float32Array(w); // per column, counted from the spine: how much of its height is letters
   const L = new Float32Array(h);
   for (let i = 0; i < w; i++) {
-    const col = n % 2 ? i : w - 1 - i;
+    const col = right ? i : w - 1 - i;
     for (let y = 0; y < h; y++) {
       const o = (y * w + col) * 4;
       L[y] = 0.3 * px[o] + 0.59 * px[o + 1] + 0.11 * px[o + 2];
@@ -337,7 +338,7 @@ export function innerOf(samples) {
  * block has it on the shelf before the book is first opened, and how near the text comes to the spine. Small renders of
  * two right-hand and two left-hand pages from its middle (its first leaves are often another paper), each at its own shape.
  */
-export async function samplePages(doc) {
+export async function samplePages(doc, from = 1) {
   const n = doc.numPages;
   const tones = [];
   const inner = [];
@@ -352,7 +353,7 @@ export async function samplePages(doc) {
     const c = await renderPageToCanvas(doc, p, w, Math.max(8, Math.round((w * vp.height) / vp.width)));
     const t = marginTone(c);
     if (t) tones.push(t);
-    inner.push([p, innerMargin(c, p)]);
+    inner.push([p, innerMargin(c, onRight(from, p))]);
     c.width = c.height = 1;
   }
   return { tone: toneOf(tones), inner: innerOf(inner) };

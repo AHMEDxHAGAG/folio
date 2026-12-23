@@ -4,6 +4,7 @@ import { ICON, nameIt } from './icons.js';
 import { clamp } from './anim.js';
 import { MARKER_COLORS, TOOL_KIND, drawStroke, inkSettings } from './ink.js';
 import * as store from './store.js';
+import { firstInside, pageOf } from './leaves.js';
 import { $, esc, field, typing } from './ui-common.js';
 import { wordsUnder } from './words.js';
 
@@ -225,10 +226,11 @@ export class BookUI {
   fillPages(box) {
     const r = this.app.reader;
     const { visit } = r;
-    const now = new Set([r.pageHere(), r.solo ? 0 : r.pageHere() + (r.s > 0 ? 1 : 0)]);
+    const { from, pages } = r.d;
+    const now = new Set(r.solo ? [r.pageHere()] : Object.values(r.spreadPages()));
     const parts = [];
-    const flags = new Set(r.meta.bookmarks || []);
-    for (let n = 1; n <= r.meta.pages; n++) parts.push(`<button type="button" data-page="${n}"${now.has(n) ? ' class="here"' : ''} aria-label="Page ${esc(r.pageName(n))}"><i${n % 2 === 0 && flags.has(n / 2) ? ' class="flagged"' : ''}></i>${esc(r.pageName(n))}</button>`);
+    const flags = new Set((r.meta.bookmarks || []).map((s) => pageOf(from, pages, s)));
+    for (let n = firstInside(from); n <= pages; n++) parts.push(`<button type="button" data-page="${n}"${now.has(n) ? ' class="here"' : ''} aria-label="Page ${esc(r.pageName(n))}"><i${flags.has(n) ? ' class="flagged"' : ''}></i>${esc(r.pageName(n))}</button>`);
     box.innerHTML = parts.join('');
     const seen = new Set();
     const eye = new IntersectionObserver(
@@ -269,7 +271,7 @@ export class BookUI {
       return t;
     };
     const rows = [];
-    for (const s of meta.bookmarks || []) rows.push({ page: clamp(2 * s, 1, meta.pages), flag: s });
+    for (const s of meta.bookmarks || []) rows.push({ page: pageOf(r.d.from, meta.pages, s), flag: s });
     for (const page of ink.pagesWithMarks()) for (const g of notesOn(ink.marks.get(page), ink.aspect)) rows.push({ page, ...g });
     rows.sort((a, b) => a.page - b.page || (a.flag != null ? -1 : a.y ?? 0) - (b.flag != null ? -1 : b.y ?? 0));
     if (!rows.length) {

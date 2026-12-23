@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { makeSkin } from './binding.js';
+import { fromOf, leavesOf, pageOf } from './leaves.js';
 import { Numbers } from './text.js';
 
 // a strip of coloured paper: how wide, how far it sticks out and is stuck down, how far a tap raises it (cm)
@@ -20,14 +21,15 @@ const slot = (k, off) => 0.3 + 0.58 * ((((k + 1) * PHI + off) % 1 + 1) % 1);
  *  there), name (if you gave it one), spread (to open), tone, front, u }]. */
 export function flagsOf(meta) {
   const pages = meta.pages || 1;
-  const leaves = Math.max(1, Math.ceil(pages / 2));
+  const from = fromOf(meta);
+  const leaves = leavesOf(pages, from);
   const out = [];
   const nums = new Numbers(meta);
   const names = meta.flagNames || {};
   for (const s of meta.bookmarks || []) {
     if (!(s >= 0 && s <= leaves)) continue;
     const k = s < leaves ? s : leaves - 1;
-    const page = Math.max(1, Math.min(pages, 2 * s));
+    const page = pageOf(from, pages, s);
     out.push({ key: 'b' + s, kind: 'bookmark', k, page, label: nums.name(page), name: names[s] || '', spread: s, tone: TONES[0], front: s < leaves, u: slot(k, 0.5) });
   }
   [...out].sort((a, b) => a.u - b.u).forEach((f, i) => (f.tone = TONES[i % TONES.length]));

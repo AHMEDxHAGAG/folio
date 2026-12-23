@@ -6,6 +6,7 @@ import { LV, NR } from './airleaf.js';
 import { clamp } from './anim.js';
 import { NARC, STATIONS } from './block.js';
 import { TOOL_KIND, inkSettings, makeStroke } from './ink.js';
+import { firstInside } from './leaves.js';
 import { pdfNames, plain, printedNumbers, BookText, Numbers, boxes, letterAt, wordAt } from './text.js';
 import * as store from './store.js';
 
@@ -126,9 +127,9 @@ export class Words {
   // =============================================================== where they are on the screen
   /** A spot of a page (u, v) as the screen shows it: [x, y], or null while its leaf isn't lying there. */
   pagePx(page, u, v) {
-    const leaf = this.leafOf.get((page - 1) >> 1);
+    const leaf = this.leafOf.get(this.leafWith(page));
     if (!leaf || !leaf.resting) return null;
-    const x = clamp(page % 2 ? u : 1 - u, 0, 1);
+    const x = clamp(this.sideWith(page) ? u : 1 - u, 0, 1);
     const y = clamp(1 - v, 0, 1);
     let i = 0;
     while (i < NARC - 1 && STATIONS[i + 1] < x) i++;
@@ -152,7 +153,7 @@ export class Words {
     if (hit && hit.page === page) return [hit.u, hit.v];
     const bp = this.bookPoint(x, y);
     if (!bp) return null;
-    return [page % 2 ? bp.x / this.d.Wp : 1 + bp.x / this.d.Wp, 0.5 - bp.y / this.d.Hp];
+    return [this.sideWith(page) ? bp.x / this.d.Wp : 1 + bp.x / this.d.Wp, 0.5 - bp.y / this.d.Hp];
   }
 
   // =============================================================== looking for words
@@ -160,7 +161,7 @@ export class Words {
   lookFor(q, again = false) {
     this.text.hurry();
     const was = again && this.search && this.search.at >= 0 ? this.search.hits[this.search.at] : null;
-    const hits = this.text.find(q);
+    const hits = this.text.find(q).filter((h) => h.n >= firstInside(this.d.from));
     let at = -1;
     if (was) at = hits.findIndex((h) => h.n === was.n && h.a === was.a);
     this.search = { q, hits, at };
@@ -178,7 +179,7 @@ export class Words {
   /** The first find on the pages you're at, or after them (back at the start, if there is none). */
   findHere() {
     const { hits } = this.search;
-    const page = this.solo ? this.pageHere() : Math.max(1, 2 * this.s);
+    const page = this.pageHere();
     const i = hits.findIndex((h) => h.n >= page);
     return i < 0 ? 0 : i;
   }
@@ -189,7 +190,7 @@ export class Words {
     if (!f || !f.hits.length || !this.canTurn()) return;
     f.at = ((i % f.hits.length) + f.hits.length) % f.hits.length;
     const { n } = f.hits[f.at];
-    for (const x of [n, n ^ 1]) this.text.words(x, () => this.markFinds()); // (before the pages' pictures are asked for: those take longer)
+    for (const x of [n, this.sideWith(n) ? n - 1 : n + 1]) this.text.words(x, () => this.markFinds()); // (before the pages' pictures are asked for: those take longer)
     this.goToPage(n);
     this.markFinds();
     this.app.ui.syncFinder();
@@ -218,7 +219,8 @@ export class Words {
   /** A highlighter in hand follows the lines: the words of the open pages are got ready. */
   readyWords() {
     if (!this.text || (!this.search && !this.zoomed && TOOL_KIND[this.tool] !== 'marker')) return;
-    for (let n = 2 * this.s - 1; n <= 2 * this.s + 2; n++) this.text.words(n);
+    const l = 2 * this.s + this.d.from - 1;
+    for (let n = l - 1; n <= l + 2; n++) this.text.words(n);
   }
 
   /** The finds on the pages about, on their paper. */
@@ -228,8 +230,8 @@ export class Words {
     const f = this.search;
     if (f) {
       const s = this.fan ? this.fan.s1 : this.s;
-      const lo = 2 * s - 3;
-      const hi = 2 * s + 4;
+      const lo = 2 * s + this.d.from - 4;
+      const hi = lo + 7;
       f.hits.forEach((h, i) => {
         if (h.n < lo || h.n > hi) return;
         const t = this.text.words(h.n, () => this.markFinds());

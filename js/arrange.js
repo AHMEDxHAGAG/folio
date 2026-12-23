@@ -13,6 +13,7 @@
 // (names and order in localStorage; each book carries its shelf's id and name, so a book always finds its
 // shelf again).
 
+import { readTo } from './leaves.js';
 import { hexToRgb } from './textures.js';
 
 export const GROUPS = [
@@ -72,7 +73,7 @@ const authorKey = (m) => {
 // ------------------------------------------------------------------ status, colour, size, marks
 /** 'reading' | 'unread' | 'finished' */
 export function status(m) {
-  const read = (m.spread || 0) * 2;
+  const read = readTo(m);
   if (!m.openedAt || read <= 1) return 'unread';
   if (read >= (m.pages || 0) - 2) return 'finished';
   return 'reading';
@@ -113,7 +114,7 @@ function compare(order, marks) {
       // tall to short, then thick to thin: a tidy shelf
       return (a, b) => (a.aspect || 0.7) - (b.aspect || 0.7) || (b.pages || 0) - (a.pages || 0);
     case 'progress': {
-      const frac = (m) => (m.pages ? Math.min(1, ((m.spread || 0) * 2) / m.pages) : 0);
+      const frac = (m) => (m.pages ? Math.min(1, readTo(m) / m.pages) : 0);
       return (a, b) => STATUS_ORDER[status(a)] - STATUS_ORDER[status(b)] || frac(b) - frac(a) || (b.openedAt || 0) - (a.openedAt || 0);
     }
     case 'marked': {

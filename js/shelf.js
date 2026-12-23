@@ -14,6 +14,7 @@ import { seedOf } from './years.js';
 import { coverPicture, printedTexture } from './textures.js';
 import { coverArt, spineArt } from './stamping.js';
 import { makeLabel, makePlank, labelText, PLANK_T } from './shelfdeco.js';
+import { fromOf, leavesOf } from './leaves.js';
 import { flagsOf, shelfFlagMesh, flagScreenBox, pickBox } from './markers.js';
 
 import { clamp, smoothDamp, smoothstep } from './anim.js';
@@ -126,7 +127,7 @@ export class Shelf {
         let e = this.all.get(meta.id);
         // a new page count, shape or paper thickness (or edges going gilt) means a new model
         const pr = this.app.paperFor(meta);
-        if (e && (e.d.pages !== meta.pages || e.d.aspect !== bookDims(meta.pages, meta.aspect).aspect || Math.abs(e.d.calRel - pr.calRel) > 1e-6 || e.paperEdge !== pr.edge)) {
+        if (e && (e.d.pages !== meta.pages || e.d.from !== fromOf(meta) || e.d.aspect !== bookDims(meta.pages, meta.aspect).aspect || Math.abs(e.d.calRel - pr.calRel) > 1e-6 || e.paperEdge !== pr.edge)) {
           this.disposeEntry(e);
           e = null;
         }
@@ -201,7 +202,7 @@ export class Shelf {
   /** A title on the shelf: its size and place; the book itself is built when it comes near (buildModel). */
   buildEntry(meta) {
     const pr = this.app.paperFor(meta);
-    const d = bookDims(meta.pages, meta.aspect, pr.calRel);
+    const d = bookDims(meta.pages, meta.aspect, pr.calRel, fromOf(meta));
     const slot = new THREE.Group();
     slot.scale.setScalar(S);
     this.group.add(slot);
@@ -308,6 +309,15 @@ export class Shelf {
     const { cameraBase, camera, height } = this.app;
     const z = cameraBase.z - (SHELF_Z + FACE_PULL);
     return height / 2 - ((BASE_Y + tall * S - cameraBase.y) / (z * Math.tan((camera.fov * Math.PI) / 360))) * (height / 2);
+  }
+
+  /** A book's pages lie on other leaves now (leaves.js); it looks the same shut, but its flags may have moved by one. */
+  relaid(meta) {
+    const e = this.all.get(meta.id);
+    if (!e) return;
+    e.d.from = fromOf(meta);
+    e.d.leaves = leavesOf(e.d.pages, e.d.from);
+    if (e !== this.hiddenEntry) this.syncMarkers(e);
   }
 
   /** Re-render the generated textures of one book (after title/look edits). */

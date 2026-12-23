@@ -16,7 +16,9 @@ import { Loupe } from './loupe.js';
 import * as store from './store.js';
 import { makeBackup, openBackup, restoreBackup } from './backup.js';
 import { importFiles, exportAnnotated, folderShelves, filesFromDrop } from './library.js';
+import { fromFor, fromOf, relay } from './leaves.js';
 import { openPdf, samplePages, TONE_V } from './pdfdoc.js';
+import { coverCut } from './text.js';
 import { GROUPS, ORDERS, layout as arrangeLayout, sortBooks, loadShelves, saveShelves, reconcileShelves, newShelfId, seedManualOrder, orderBetween } from './arrange.js';
 import {
   luminance,
@@ -246,6 +248,9 @@ class App {
     }
     if (retype.length) store.putBooks(retype).catch((e) => console.warn('retype', e));
     this.marks = await store.countMarks().catch(() => new Map());
+    const laid = [];
+    for (const m of this.metas) if (await this.lay(m)) laid.push(m);
+    if (laid.length) store.putBooks(laid).catch((e) => console.warn('lay', e));
     if (reconcileShelves(this.shelves, this.metas)) saveShelves(this.shelves);
     if (!selectId) {
       const recent = [...this.metas].sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0))[0];
@@ -255,6 +260,30 @@ class App {
     this.ui.setCount(this.metas.length);
     this.invalidate();
     this.backfillPaperTone();
+  }
+
+  /**
+   * A cover printed on the outside is not a page inside as well (leaves.js): when that has changed for a book, or more is
+   * known about it, its pages are laid on the leaves anew. Whether anything changed (then it wants saving).
+   */
+  async lay(meta) {
+    let kept = false;
+    const r = this.reader;
+    const open = r.isOpen && r.meta.id === meta.id;
+    if (meta.cut == null && fromFor(meta) > 1) {
+      // (you wrote on page 1: it stays inside too)
+      const marks = open ? r.ink.marks : await store.getMarks(meta.id).catch(() => new Map());
+      if ((marks.get(1) || []).length) {
+        meta.cut = 1;
+        kept = true;
+      }
+    }
+    const to = fromFor(meta);
+    if (to === fromOf(meta) || (open && r.phase !== 'reading')) return kept; // (one just being opened: once it is shut)
+    relay(meta, to);
+    if (open) r.relaid(to);
+    else this.shelf.relaid(meta);
+    return true;
   }
 
   /**
@@ -271,7 +300,8 @@ class App {
       for (;;) {
         await wait(1200);
         while (this.reader.active) await wait(2500);
-        const m = this.metas.find((x) => (!x.pageTone || x.inner == null) && !tried.has(x.id));
+        const uncut = (x) => x.cut == null && fromFor(x) > 1; // (its cover is outside: what comes behind it?)
+        const m = this.metas.find((x) => (!x.pageTone || x.inner == null || uncut(x)) && !tried.has(x.id));
         if (!m) break;
         tried.add(m.id);
         const blob = await store.getFile(m.id).catch(() => null);
@@ -279,10 +309,17 @@ class App {
         let doc = null;
         try {
           doc = await openPdf(await blob.arrayBuffer());
-          const { tone, inner } = await samplePages(doc);
+          const cut = uncut(m) ? await coverCut(doc) : null;
+          const { tone, inner } = await samplePages(doc, cut || fromOf(m));
           // the library may have been reloaded meanwhile: write to the book as it is now
           const cur = this.metas.find((x) => x.id === m.id);
           if (!cur) continue;
+          const r = this.reader;
+          if (cut) {
+            cur.cut ??= cut;
+            if (r.isOpen && r.meta.id === cur.id) r.meta.cut = cur.cut; // (its pages stay where they are while you read)
+            else await this.lay(cur);
+          }
           cur.inner ??= inner;
           const toned = !tone || cur.pageTone;
           if (!toned) {
@@ -346,7 +383,7 @@ class App {
     if (pk.where === 'reader') this.reader.jumpTo(pk.flag.spread);
     else if (!this.reader.isOpen) {
       this.ui.closePanel();
-      this.reader.open(pk.entry, { at: 2 * pk.flag.spread });
+      this.reader.open(pk.entry, { at: pk.flag.page });
     }
   }
 
@@ -683,6 +720,7 @@ class App {
   async onReaderClosed(entry) {
     if (this.magnifier.enabled) this.toggleMagnifier();
     if (this.theme === 'color') this.setTheme(this.shelf.entries[this.shelf.selected]?.look);
+    if (await this.lay(entry.meta)) await store.putBook(entry.meta).catch(() => {});
     if (this.pending && this.pending.remove) {
       const meta = this.pending.remove;
       this.pending = null;
@@ -727,8 +765,16 @@ class App {
     meta.look = look;
     const e = this.shelf.all.get(meta.id);
     if (e) e.look = look;
+    if (patch.coverMode) this.recover(meta);
     this.updateMeta(meta, { retexture: true });
     if (this.theme === 'color') this.setTheme(look);
+  }
+
+  /** Its cover went outside or came back in. */
+  async recover(meta) {
+    if (await this.lay(meta)) await store.putBook(meta).catch(() => {});
+    if (this.toneTried) this.toneTried.delete(meta.id);
+    this.backfillPaperTone(); // (what isn't known about it yet)
   }
 
   /** Bind every book in cloth or leather, and new books too. */

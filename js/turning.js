@@ -96,7 +96,7 @@ export class Turning {
 
   releaseLeaf(leaf) {
     if (leaf.mesh.parent) leaf.mesh.parent.remove(leaf.mesh);
-    leaf.k = -1;
+    leaf.k = null;
     leaf.setPages(null, null, null, null);
     this.ageLeaf(leaf);
     this.pool.push(leaf);
@@ -146,8 +146,15 @@ export class Turning {
       this.leafFor(left).rest(book.rest, 1, Hp);
       keep.add(left);
     }
-    this.layEnd(0, right >= N);
-    this.layEnd(1, left < 0);
+    // where no leaves lie on a board, you see the endpaper (inside the front board of a scan, that is the PDF's page 2)
+    const own = this.d.from > 2;
+    if (left < 0 && own) {
+      this.stickDown(this.leafFor(-1), 1);
+      keep.add(-1);
+    }
+    this.ends[0].mesh.visible = right >= N;
+    this.ends[1].mesh.visible = left < 0 && !own;
+    this.ends.forEach((leaf, sd) => leaf.mesh.visible && this.stickDown(leaf, sd));
     this.sheets.length = 0;
     air.forEach((fl, i) => {
       const leaf = this.leafFor(fl.k);
@@ -177,18 +184,12 @@ export class Turning {
       }
   }
 
-  /** The endpaper on side sd, where its board has no leaves on it (as far out as the cloth turned in over the board). */
-  layEnd(sd, on) {
-    const leaf = this.ends[sd];
-    leaf.mesh.visible = on;
+  /** Paste a leaf down on the board on side sd (as far out as the cloth turned in over the board). */
+  stickDown(leaf, sd) {
     const { rest, shape } = this.model;
-    if (!on || leaf.key === rest.key) return;
-    leaf.key = rest.key;
-    leaf.u.side.value = sd;
     const { Hp, Wp, ov } = this.d;
     const turned = 0.28; // (the cloth's own edge shows this far in: bookmats.makeClothMaterial)
-    const flat = this.model.flatEnd(sd);
-    leaf.paste(rest, sd, Hp + 2 * (ov - turned), shape.foot[sd] + Wp + ov - turned - flat);
+    leaf.stick(rest, sd, Hp + 2 * (ov - turned), shape.foot[sd] + Wp + ov - turned - this.model.flatEnd(sd));
   }
 
   // =============================================================== the stacks under them

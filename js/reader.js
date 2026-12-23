@@ -9,6 +9,7 @@ import { BookLight } from './booklight.js';
 import { seedOf } from './years.js';
 import { END_TINT, dressOpenBook, lightUniforms, openBookMaterials } from './bookmats.js';
 import { bindingKind, bindingMaps } from './binding.js';
+import { firstInside, leavesOf, moved, onRight, pageOf, pagesAt, spreadOf } from './leaves.js';
 import { FLAG, flagsOf, makeFlagMesh, flagMatrix, flagScreenBox, pickBox } from './markers.js';
 import { applyPaper } from './paper.js';
 import { InkLayer } from './ink.js';
@@ -133,7 +134,7 @@ export class Reader {
     this.phase = 'opening';
     this.tl = 0;
     const saved = clamp(this.meta.spread || 0, 0, d.leaves);
-    this.sTarget = at != null ? clamp(Math.floor(at / 2), 0, d.leaves) : saved;
+    this.sTarget = at != null ? clamp(this.spreadWith(at), 0, d.leaves) : saved;
     this.finger = at != null && saved > 0 && saved !== this.sTarget ? { s: saved, side: this.meta.side || 0 } : null;
     this.jumpLanded = at != null ? this.sTarget : null;
     this.s = Math.max(0, this.sTarget - OPEN.short);
@@ -141,7 +142,7 @@ export class Reader {
     this.lifted = this.fan = null;
     this.hover.target = this.hover.amount = 0;
     this.startView();
-    this.side = at != null ? at % 2 : this.meta.side || 0;
+    this.side = at != null ? this.sideWith(at) : this.meta.side ?? (saved ? 0 : 1); // (a new book: its first leaf)
     this.zoom = this.zoomTarget = 1;
     this.pan.set(0, 0);
     this.panTarget.set(0, 0);
@@ -221,8 +222,9 @@ export class Reader {
         if (this.meta.size / d.pages > 24e3) this.moreHands(); // (pictures of pages, then)
         // your place first, then the pages seen while opening
         this.prefetchSpread(this.sTarget, 0);
-        this.requestPage(2, 1);
-        this.requestPage(1, 1);
+        this.requestPage(d.from + 1, 1);
+        this.requestPage(d.from, 1);
+        this.requestPage(d.from - 1, 1);
         readOutline(doc).then((o) => {
           this.outline = o;
           app.ui.onOutline && app.ui.onOutline(o);
@@ -736,7 +738,7 @@ export class Reader {
 
   syncFinger() {
     const f = this.finger;
-    this.app.ui.setFinger(f ? this.pageName(Math.max(1, 2 * f.s + (this.solo ? f.side : 0))) : null);
+    this.app.ui.setFinger(f ? this.pageName(this.pageHere(f.s, f.side)) : null);
     this.app.invalidate();
   }
 
@@ -771,7 +773,7 @@ export class Reader {
     const r = this.paperRes;
     const was = leaf.past;
     const end = this.ends.includes(leaf);
-    leaf.setPast(r && this.active && (k >= 0 || end) ? years.take(k, this.past, r, this.soilFor(k), this.quick) : null, r ? r.cockleK : 0);
+    leaf.setPast(r && this.active && (k != null || end) ? years.take(k, this.past, r, this.soilFor(k), this.quick) : null, r ? r.cockleK : 0);
     years.release(was);
   }
 
@@ -800,8 +802,8 @@ export class Reader {
 
   goToPage(page) {
     if (!this.active) return;
-    page = clamp(page, 1, this.d.pages);
-    this.jumpTo(Math.floor(page / 2), page % 2);
+    page = clamp(page, firstInside(this.d.from), this.d.pages);
+    this.jumpTo(this.spreadWith(page), this.sideWith(page));
   }
 
 
@@ -888,18 +890,72 @@ export class Reader {
     const page = again ? this.ink.redo() : this.ink.undo();
     this.updateBar();
     if (page) {
-      const s = Math.floor(page / 2);
-      if (s !== this.s && this.phase === 'reading') this.jumpTo(s, page % 2);
+      const s = this.spreadWith(page);
+      if (s !== this.s && this.phase === 'reading') this.jumpTo(s, this.sideWith(page));
     }
     this.app.invalidate();
   }
 
 
+  // =============================================================== which page lies where (leaves.js)
   spreadPages(s = this.s) {
-    const n = this.d.pages;
-    const left = 2 * s >= 1 && 2 * s <= n ? 2 * s : null;
-    const right = 2 * s + 1 <= n ? 2 * s + 1 : null;
-    return { left, right };
+    return pagesAt(this.d.from, this.d.pages, s);
+  }
+
+  /** The spread page n is on, and the side it has there (1: the right). */
+  spreadWith(n) {
+    return spreadOf(this.d.from, n);
+  }
+  sideWith(n) {
+    return onRight(this.d.from, n) ? 1 : 0;
+  }
+
+  /** The two sides of leaf k: page numbers, null for a side with nothing on it. */
+  sidesOf(k) {
+    const { from, pages } = this.d;
+    const on = (n) => (n >= firstInside(from) && n <= pages ? n : null);
+    return [on(2 * k + from), on(2 * k + from + 1)];
+  }
+  leafWith(n) {
+    return Math.floor((n - this.d.from) / 2);
+  }
+
+  /** The cover has gone outside, or come back in: the pages lie on other leaves now, begun with page `to`. */
+  relaid(to) {
+    const { from, pages } = this.d;
+    if (from === to) return;
+    this.finishFlights(true);
+    if (this.fan) {
+      this.fan.jump.stop();
+      this.s = this.fan.s1;
+      this.fan = null;
+    }
+    this.lifted = null;
+    this.dropPicked();
+    const go = (s, side) => {
+      if (!this.solo) return { s: clamp(moved(s, from, to), 0, leavesOf(pages, to)), side };
+      const n = clamp(2 * s + from - 1 + side, firstInside(to), pages);
+      return { s: spreadOf(to, n), side: onRight(to, n) ? 1 : 0 };
+    };
+    const at = go(this.s, this.side);
+    if (this.finger) this.finger = go(this.finger.s, this.finger.side);
+    this.d.from = to;
+    this.d.leaves = leavesOf(pages, to);
+    this.jumpLanded = null;
+    this.s = this.sTarget = at.s;
+    this.side = this.sideOf(at.s, at.side);
+    for (const leaf of this.leafOf.values()) this.releaseLeaf(leaf);
+    this.leafOf.clear();
+    if ((to - from) % 2) this.innerSamples = [];
+    this.layStacks();
+    this.applyPaper();
+    this.syncFinger();
+    this.syncFlags();
+    this.home();
+    this.lightStale = true;
+    this.prefetchSpread(this.s, 0);
+    this.updateBar();
+    this.app.invalidate();
   }
 
 
@@ -924,6 +980,7 @@ export class Reader {
     this.app.ui.updateReaderBar({
       left: left ?? (right ? null : this.d.pages), // (the last leaf's blank back: you are still at the last page)
       right,
+      first: firstInside(this.d.from),
       pages: this.d.pages,
       tool: this.tool,
       bookmarked: (this.meta.bookmarks || []).includes(this.s),

@@ -4,6 +4,7 @@
 import { canvasTexture } from './textures.js';
 import { clamp } from './anim.js';
 import { canvasToBlob, innerMargin, innerOf, marginTone, openPdf, renderPageToCanvas, renderQueue, TONE_V, toneOf } from './pdfdoc.js';
+import { firstInside, onRight } from './leaves.js';
 import * as pagestore from './pagestore.js';
 import * as store from './store.js';
 
@@ -13,13 +14,10 @@ const AHEAD = 4; // spreads got ready beyond the neighbours of the open one
 
 export class Pages {
   assignLeafTextures(leaf) {
-    const k = leaf.k;
-    const n = this.d.pages;
-    const front = 2 * k + 1;
-    const back = 2 * k + 2;
-    const tf = front <= n ? this.pageTexture(front) : this.blankPaper;
-    const tb = back <= n ? this.pageTexture(back) : this.blankPaper;
-    leaf.setPages(tf, tb, front <= n ? this.ink.texture(front) : null, back <= n ? this.ink.texture(back) : null);
+    const [front, back] = this.sidesOf(leaf.k);
+    const pic = (n) => (n ? this.pageTexture(n) : this.blankPaper);
+    const ink = (n) => (n ? this.ink.texture(n) : null);
+    leaf.setPages(pic(front), pic(back), ink(front), ink(back));
     this.ageLeaf(leaf);
   }
 
@@ -29,7 +27,7 @@ export class Pages {
     this.sampleScanTone(canvas, n);
     if (this.meta.inner != null || !this.innerSamples || n < Math.min(9, this.d.pages / 8) || this.innerSamples.some(([p]) => p === n)) return;
     try {
-      this.innerSamples.push([n, innerMargin(canvas, n)]);
+      this.innerSamples.push([n, innerMargin(canvas, onRight(this.d.from, n))]);
     } catch {
       return;
     }
@@ -62,8 +60,7 @@ export class Pages {
 
 
   refreshLeafTexturesFor(page) {
-    const k = Math.floor((page - 1) / 2);
-    const leaf = this.leafOf.get(k);
+    const leaf = this.leafOf.get(this.leafWith(page));
     if (leaf) this.assignLeafTextures(leaf);
   }
 
@@ -106,7 +103,7 @@ export class Pages {
 
   /** Have page n's image ready, at least this high; one kept from another time comes at once. */
   requestPage(n, priority = 2, height = this.texH) {
-    if (n < 1 || n > this.d.pages) return;
+    if (n < firstInside(this.d.from) || n > this.d.pages) return;
     const kept = this.kept && this.kept.get(n);
     if (!this.doc && !kept) return;
     let rec = this.pages.get(n);
@@ -234,10 +231,11 @@ export class Pages {
     if (!this.active || !this.doc || !this.heavy || this.phase !== 'reading' || document.hidden) return;
     const { visit } = this;
     const want = [];
-    for (let i = 2; i <= AHEAD; i++) want.push(2 * (this.s + i), 2 * (this.s + i) + 1);
-    want.push(2 * this.s - 4, 2 * this.s - 3);
+    const l = 2 * this.s + this.d.from - 1; // (the left-hand page)
+    for (let i = 2; i <= AHEAD; i++) want.push(l + 2 * i, l + 2 * i + 1);
+    want.push(l - 4, l - 3);
     want.forEach((n, i) => {
-      if (n < 1 || n > this.d.pages || this.kept.has(n) || this.pages.has(n)) return;
+      if (n < firstInside(this.d.from) || n > this.d.pages || this.kept.has(n) || this.pages.has(n)) return;
       this.renderPage(n, 10 + i, this.texH, true)
         .then((canvas) => {
           const rec = this.pages.get(n);
@@ -251,8 +249,8 @@ export class Pages {
 
 
   prefetchSpread(s, priority = 1) {
-    const l = 2 * s;
-    const r = 2 * s + 1;
+    const l = 2 * s + this.d.from - 1;
+    const r = l + 1;
     // the place you are at comes first: what was meant for later, or for pages already leafed past, can go
     renderQueue.cancelWhere((j) => j.ahead || j.page < l - 4 || j.page > r + 4);
     clearTimeout(this._ahead);
@@ -274,19 +272,19 @@ export class Pages {
     // ink layers (two page-sized canvases each) only for the pages on the leaves in use
     if (this.ink) {
       const keep = new Set();
-      for (const k of this.leafOf.keys()) keep.add(2 * k + 1).add(2 * k + 2);
+      for (const k of this.leafOf.keys()) for (const n of this.sidesOf(k)) keep.add(n);
       this.ink.evict(keep);
     }
     // page images kept: this spread and two either side (each ≈ 18 MB on the GPU at an iPad's resolution)
     const two = this.texH < 2700; // (one of the larger ones: that many more bytes)
     if (this.pages.size <= (two ? 10 : 7)) return;
-    const lo = 2 * this.s - (two ? 4 : 2);
-    const hi = 2 * this.s + (two ? 5 : 3);
+    const l = 2 * this.s + this.d.from - 1;
+    const lo = l - (two ? 4 : 2);
+    const hi = l + (two ? 5 : 3);
     for (const [n, rec] of this.pages) {
       if ((n < lo || n > hi) && rec.tex) {
         let inUse = false;
-        const k = Math.floor((n - 1) / 2);
-        if (this.leafOf.has(k)) inUse = true;
+        if (this.leafOf.has(this.leafWith(n))) inUse = true;
         if (!inUse) {
           rec.tex.dispose();
           this.pages.delete(n);
@@ -301,7 +299,7 @@ export class Pages {
     const glass = this.app.magnifier.enabled ? 1.9 : 1;
     const near = (this.zoom / (this.alone || 1)) * glass;
     const want = Math.round(clamp(this.texH * Math.max(1, near * 0.95), 0, this.texMax));
-    const l = 2 * this.s;
+    const l = 2 * this.s + this.d.from - 1;
     this.ink.sharpen(this.zoom * glass > 1.25 ? [l, l + 1] : []);
     if (want > this.texH * 1.1) {
       this.requestPage(l, 0, want);

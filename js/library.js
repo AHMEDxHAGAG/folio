@@ -4,7 +4,9 @@ import { openPdf, readMeta, readOutline, renderPageToCanvas, analyseCover, canva
 import { chooseLook } from './textures.js';
 import { bookDims } from './book3d.js';
 import { strokePolygons, strokeLook } from './ink.js';
+import { fromFor } from './leaves.js';
 import * as store from './store.js';
+import { coverCut } from './text.js';
 
 function newId() {
   return 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -51,6 +53,7 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
       const coverBlob = await canvasToBlob(cover, 'image/jpeg', 0.86);
       cover.width = cover.height = 1;
       const id = newId();
+      const look = chooseLook(id, m.title, analysis);
       const meta = {
         id,
         title: m.title,
@@ -67,12 +70,14 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
         bookmarks: [],
         outline: outline.slice(0, 400),
         fingerprint: fp,
-        look: chooseLook(id, m.title, analysis),
+        look,
         shelf,
         shelfName,
         section: (shelf && sectionFor && sectionFor(file)) || null,
         ...(order != null ? { order: order + i } : {}),
       };
+      if (look.coverMode === 'image') meta.cut = await coverCut(doc).catch(() => undefined);
+      if (fromFor(meta) > 1) meta.from = fromFor(meta);
       await store.addBook(meta, new Blob([buf], { type: 'application/pdf' }), coverBlob);
       known.add(fp);
       added.push(meta);

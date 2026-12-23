@@ -4,7 +4,7 @@
 // stands, so that words can be marked, picked up and highlighted (words.js). And from the numbers printed at the heads
 // and feet of the pages, which page is called what.
 
-import { Util } from '../vendor/pdfjs/pdf.min.mjs';
+import { OPS, Util } from '../vendor/pdfjs/pdf.min.mjs';
 import * as notes from './textstore.js';
 
 // ------------------------------------------------------------------ the way words are compared
@@ -492,6 +492,54 @@ export class Numbers {
     // (one that says what holds there anyway is not needed)
     this.meta.own = own.length ? own : undefined;
   }
+}
+
+const SOME = 14; // pages in a row, in two places: enough to tell
+
+/**
+ * Page 1 is the cover: with which page do the leaves behind it begin (leaves.js)? Odd numbers are printed on right-hand
+ * pages, so where those stand says it. Without any: in a scan page 2 is the cover's back; another PDF goes on with its
+ * title page.
+ */
+export async function coverCut(doc) {
+  const N = doc.numPages;
+  if (N < 3) return N;
+  const votes = [0, 0]; // odd numbers stand on the PDF's odd pages, on its even ones
+  const labels = await pdfNames(doc);
+  if (labels) labels.forEach((x, i) => /^\d+$/.test(x) && votes[(i + 1 - x) & 1]++);
+  if (votes[0] === votes[1])
+    for (const place of [0.35, 0.65]) {
+      const a = Math.max(0, Math.min(N - SOME, Math.round(place * N)));
+      const texts = [];
+      for (let n = a + 1; n <= Math.min(N, a + SOME); n++) texts.push((await readPage(doc, n)).str);
+      const runs = printedNumbers(texts);
+      if (runs) for (const [, o] of runs.length ? runs : [[1, 0]]) if (o != null) votes[(a + o) & 1]++;
+    }
+  if (votes[0] !== votes[1]) return votes[0] > votes[1] ? 3 : 2;
+  return (await isPicture(doc, Math.ceil(N / 2))) ? 3 : 2;
+}
+
+/** Is page n a picture of a page (a scan)? One image over most of it, that is. */
+async function isPicture(doc, n) {
+  const page = await doc.getPage(n);
+  const [x0, y0, x1, y1] = page.view;
+  const { fnArray, argsArray } = await page.getOperatorList();
+  let m = [1, 0, 0, 1, 0, 0];
+  const saved = [];
+  for (let i = 0; i < fnArray.length; i++) {
+    const op = fnArray[i];
+    const a = argsArray[i];
+    if (op === OPS.save) saved.push(m);
+    else if (op === OPS.restore || op === OPS.paintFormXObjectEnd) m = saved.pop() || m;
+    else if (op === OPS.transform) m = Util.transform(m, a);
+    else if (op === OPS.paintFormXObjectBegin) {
+      saved.push(m);
+      if (a && a[0]) m = Util.transform(m, a[0]);
+    } else if (op === OPS.paintImageXObject || op === OPS.paintImageMaskXObject || op === OPS.paintInlineImageXObject) {
+      if (Math.abs(m[0] * m[3] - m[1] * m[2]) > 0.6 * (x1 - x0) * (y1 - y0)) return true;
+    }
+  }
+  return false;
 }
 
 /** The PDF's own names for its pages, when they say more than 1, 2, 3 … */

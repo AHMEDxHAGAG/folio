@@ -12,7 +12,7 @@ export class Leaf extends LeafMesh {
     this.u = u;
     this.paper = paper;
     this.past = null; // what years and hands left on it (years.js), if anything
-    this.k = -1; // which leaf of the book (its pages are 2k+1 and 2k+2)
+    this.k = null; // which leaf of the book (leaves.js says which pages those are); −1: what is pasted inside the front board
     this.side = 0; // lying on the right (0) or the left (1); −1 in the air
     this.key = ''; // how it lies now (so it's laid down again only when the stack under it changes)
   }
@@ -57,6 +57,16 @@ export class Leaf extends LeafMesh {
     this.u.side.value = sd;
     this.mesh.renderOrder = 0;
     this.lie(rest, sd, H);
+  }
+
+  /** Lie on the board itself, pasted down over all of it that the cloth leaves free: H high, `over` wider than a page. */
+  stick(rest, sd, H, over) {
+    if (rest.key === this.key) return;
+    this.key = rest.key;
+    this.side = sd;
+    this.u.side.value = sd;
+    this.mesh.renderOrder = 0;
+    this.paste(rest, sd, H, over);
   }
 
   /** In the air: `chart` its place among the leaves in the air (0 nearest the right-hand side), `order` when it's drawn. */

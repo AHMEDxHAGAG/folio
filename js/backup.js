@@ -2,6 +2,7 @@
 // be opened without Folio, too), and library.json with everything Folio knows about them: titles, covers, shelves, where
 // you were, bookmarks, all you marked and wrote, and the settings. Bringing one back never takes anything away.
 import { loadShelves, saveShelves } from './arrange.js';
+import { fromOf, relay } from './leaves.js';
 import * as store from './store.js';
 import { unzip, zip } from './zip.js';
 
@@ -111,6 +112,7 @@ export async function restoreBackup({ parts, lib }, metas, step = () => {}) {
 }
 
 async function join(mine, was, marks) {
+  relay(was, fromOf(mine)); // (its places counted as they are here)
   const flags = new Set([...(mine.bookmarks || []), ...(was.bookmarks || [])]);
   mine.bookmarks = [...flags].sort((a, b) => a - b);
   const names = { ...(was.flagNames || {}), ...(mine.flagNames || {}) };

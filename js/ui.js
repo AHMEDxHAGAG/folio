@@ -4,6 +4,7 @@
 
 import { ICON, setIcon, nameIt } from './icons.js';
 import { clamp } from './anim.js';
+import { pageOf } from './leaves.js';
 import { $, esc, fill, typing } from './ui-common.js';
 import { RoomUI } from './ui-room.js';
 import { ShelfUI } from './ui-shelf.js';
@@ -279,6 +280,7 @@ export class UI {
     const at = s.right || s.left || 1;
     const num = $('goto-num');
     const name = (n) => this.app.reader.pageName(n);
+    $('goto-range').min = s.first;
     $('goto-range').max = s.pages;
     $('goto-range').value = at;
     if (document.activeElement === num) num.placeholder = name(at); // (a number is being typed)
@@ -287,7 +289,8 @@ export class UI {
     $('goto-of').textContent = `/ ${name(s.pages)}`;
     if (document.activeElement !== $('goto-own')) $('goto-own').value = /^\(/.test(name(at)) ? '' : name(at);
     const flags = (this.app.reader.meta && this.app.reader.meta.bookmarks) || [];
-    $('goto-flags').innerHTML = flags.map((k) => `<i style="left:${((100 * Math.max(0, 2 * k - 1)) / Math.max(1, s.pages - 1)).toFixed(2)}%"></i>`).join('');
+    const { from } = this.app.reader.d;
+    $('goto-flags').innerHTML = flags.map((k) => `<i style="left:${((100 * (pageOf(from, s.pages, k) - s.first)) / Math.max(1, s.pages - s.first)).toFixed(2)}%"></i>`).join('');
   }
 
   // ------------------------------------------------------------------ a raised flag's label

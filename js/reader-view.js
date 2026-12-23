@@ -67,8 +67,9 @@ export class View {
 
   /** The side of spread s there is a page on: the one asked for, if it has one. */
   sideOf(s, side) {
-    if (side && 2 * s + 1 > this.d.pages) return 0;
-    if (!side && s < 1) return 1;
+    const { left, right } = this.spreadPages(s);
+    if (side && !right) return 0;
+    if (!side && !left && right) return 1;
     return side ? 1 : 0;
   }
 
@@ -92,9 +93,9 @@ export class View {
   }
 
   /** The page you are at. */
-  pageHere(s = this.s) {
-    if (this.solo) return clamp(2 * s + this.side, 1, this.d.pages);
-    return clamp(2 * s, 1, this.d.pages);
+  pageHere(s = this.s, side = this.side) {
+    const { left, right } = this.spreadPages(s);
+    return (this.solo && side ? right || left : left || right) || this.d.pages;
   }
 
   /** The spread you'll be at when all that is in the air has come down. */
@@ -168,8 +169,8 @@ export class View {
     let { x, y } = p;
     if (p.w > W) {
       // (from the text's own left edge, where that is known)
-      const n = 2 * s + side;
-      const t = this.text && this.text.words(n);
+      const n = this.spreadPages(s)[side ? 'right' : 'left'];
+      const t = this.text && n && this.text.words(n);
       const from = t && t.lines.length ? clamp(Math.min(...t.lines.map((l) => l.x0)) - 0.02, 0, 0.25) : 0.05;
       x += (Math.min(from * p.w, p.w - W) - (p.w - W) / 2) * u;
     }
@@ -182,7 +183,7 @@ export class View {
 
   /** Zoomed in: a spot of a page to the middle of the screen. */
   lookAt(page, u, v) {
-    const side = page % 2;
+    const side = this.sideWith(page);
     if (this.alone) this.side = side;
     this.setRest();
     const p = this.pageAt(side, this.zoomTarget);

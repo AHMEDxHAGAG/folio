@@ -63,8 +63,8 @@ export class Gestures {
     if (!hit) return null;
     const leaf = hit.object.userData.leaf;
     const front = leaf.side === 0;
-    const page = front ? 2 * leaf.k + 1 : 2 * leaf.k + 2;
-    if (page > this.d.pages) return null;
+    const page = this.sidesOf(leaf.k)[front ? 0 : 1];
+    if (!page) return null;
     return { leaf, page, front, u: front ? hit.uv.x : 1 - hit.uv.x, v: 1 - hit.uv.y, uvx: hit.uv.x, uvy: hit.uv.y };
   }
 

@@ -2,6 +2,7 @@
 // real thing and as this very book's covers and spines.
 import { ICON, nameIt } from './icons.js';
 import { sectionsOf } from './arrange.js';
+import { fromOf, pageOf, readTo } from './leaves.js';
 import { BINDINGS, bindingKind, defaultBinding, setDefaultBinding } from './binding.js';
 import { GSM_RANGE, PAPER_ORDER, PAPER_TYPES, fullSettings } from './paper.js';
 import { SPINES } from './stamping.js';
@@ -15,7 +16,7 @@ import { coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 const bytes = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(n > 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round((n || 0) / 1e3))} KB`);
 const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true });
 const books = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
-const read = (m) => (m.pages ? Math.min(100, Math.round(((m.spread || 0) * 200) / m.pages)) : 0);
+const read = (m) => (m.pages ? Math.min(100, Math.round((100 * readTo(m)) / m.pages)) : 0);
 
 /** A bin that asks before it acts: ✓ does it, × doesn't. */
 const binRow = (act, name, sure) => `<div class="confirm" data-ask="${act}">
@@ -341,7 +342,7 @@ export class PanelUI {
     const app = this.app;
     const reading = app.reader.isOpen && app.reader.meta && app.reader.meta.id === meta.id;
     const spread = reading ? app.reader.s : meta.spread || 0;
-    const page = Math.max(1, Math.min(meta.pages, spread * 2 || 1));
+    const page = pageOf(fromOf(meta), meta.pages, spread);
     // (an open book has its contents and notes in a panel of their own: ui-book.js)
     const outline = reading ? [] : (meta.outline || []).slice(0, 400);
     let here = -1;

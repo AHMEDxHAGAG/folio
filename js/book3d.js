@@ -13,14 +13,15 @@ import * as THREE from 'three';
 import { clamp } from './anim.js';
 import { bindingKind, makeSkin, setBindingArt, setBindingKind } from './binding.js';
 import { PAGE_EDGE } from './bookmats.js';
+import { leavesOf } from './leaves.js';
 import { knocked } from './years.js';
 import { makeGates } from './roomlight.js';
 import { bandPicture } from './textures.js';
 
 export const SHELF_SCALE = 0.8;
 
-/** calRel: the paper's thickness relative to Folio's own book wove (1), see paper.js. */
-export function bookDims(pages, aspect, calRel = 1) {
+/** calRel: the paper's thickness relative to Folio's own book wove (1), see paper.js; from: the page its leaves begin with (leaves.js). */
+export function bookDims(pages, aspect, calRel = 1, from = 1) {
   aspect = clamp(aspect || 0.7, 0.42, 2.2);
   let Hp = 22.6;
   let Wp = Hp * aspect;
@@ -32,14 +33,14 @@ export function bookDims(pages, aspect, calRel = 1) {
   const bt = 0.2; // board thickness
   const jb = 0.3; // half the joint gap between boards at the spine
   const tp = clamp(0.55 + pages * 0.0082 * calRel, 0.7, 5.6); // text block thickness
-  const leaves = Math.max(1, Math.ceil(pages / 2));
+  const leaves = leavesOf(pages, from);
   const Hc = Hp + 2 * ov;
   const Wc = Wp + ov - jb;
   const T = tp + 2 * bt;
   // the block is rounded and backed: its spine bulges out and its fore-edge is hollow by as much (as modelled
   // in tools/blender/old/folio_book.py), more for a thicker book
   const rd = clamp(0.11 * tp + 0.1, 0.1, 0.5);
-  const d = { pages, aspect, calRel, Hp, Wp, ov, bt, jb, tp, leaves, Hc, Wc, T, rd };
+  const d = { pages, from, aspect, calRel, Hp, Wp, ov, bt, jb, tp, leaves, Hc, Wc, T, rd };
   // the shut spine: its outer extent and its arc (the spine's artwork is laid out for that width)
   const c = spineCurve(d, Math.PI, 0);
   d.arc = c.outerArc;
