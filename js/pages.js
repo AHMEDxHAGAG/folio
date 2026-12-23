@@ -3,7 +3,7 @@
 // ahead are got ready while you read, and what is done is kept (pagestore.js). Mixed into Reader (reader.js).
 import { canvasTexture } from './textures.js';
 import { clamp } from './anim.js';
-import { canvasToBlob, marginTone, openPdf, renderPageToCanvas, renderQueue, TONE_V, toneOf } from './pdfdoc.js';
+import { canvasToBlob, innerMargin, innerOf, marginTone, openPdf, renderPageToCanvas, renderQueue, TONE_V, toneOf } from './pdfdoc.js';
 import * as pagestore from './pagestore.js';
 import * as store from './store.js';
 
@@ -21,6 +21,23 @@ export class Pages {
     const tb = back <= n ? this.pageTexture(back) : this.blankPaper;
     leaf.setPages(tf, tb, front <= n ? this.ink.texture(front) : null, back <= n ? this.ink.texture(back) : null);
     leaf.u.soil.value = this.soilFor(k);
+  }
+
+
+  /** What a page says about its book, if that isn't known yet (samplePages, in the background, usually saw to it). */
+  samplePage(canvas, n) {
+    this.sampleScanTone(canvas, n);
+    if (this.meta.inner != null || !this.innerSamples || n < Math.min(9, this.d.pages / 8) || this.innerSamples.some(([p]) => p === n)) return;
+    try {
+      this.innerSamples.push([n, innerMargin(canvas, n)]);
+    } catch {
+      return;
+    }
+    const of = (odd) => this.innerSamples.filter(([p]) => p % 2 === odd).length;
+    if (of(0) < 2 || of(1) < 2) return;
+    this.meta.inner = innerOf(this.innerSamples);
+    store.putBook(this.meta).catch(() => {});
+    this.app.invalidate(); // (its fold eases to that: Reader.dive)
   }
 
 
@@ -73,7 +90,8 @@ export class Pages {
     // is laid on the tilted page, so it is made finer
     const fit = this.readFit();
     const onScreen = ((this.d.Hp * fit.scale) / (2 * Math.tan((app.camera.fov * Math.PI) / 360) * fit.dist)) * app.height * app.renderer.getPixelRatio();
-    this.texH = Math.round(clamp(onScreen * FINER, 1600, max));
+    // (a page alone fills the screen: finer than this it needn't be, and the images are large)
+    this.texH = Math.round(clamp(this.alone ? Math.max(onScreen * FINER, onScreen * this.alone * 1.25) : onScreen * FINER, 1600, max));
     this.texMax = max;
   }
 
@@ -126,7 +144,8 @@ export class Pages {
   showPage(n, canvas, height) {
     let rec = this.pages.get(n);
     if (!rec) this.pages.set(n, (rec = { tex: null, h: 0, pending: 0 }));
-    this.sampleScanTone(canvas, n);
+    this.samplePage(canvas, n);
+    this.keepThumb(n, canvas);
     if (rec.pending === height) rec.pending = 0;
     if (rec.tex && rec.h >= height) {
       canvas.width = canvas.height = 1; // (zoomed in meanwhile: the finer one was done first, and stays)
@@ -223,7 +242,7 @@ export class Pages {
         .then((canvas) => {
           const rec = this.pages.get(n);
           if (this.visit === visit && rec && rec.pending) return; // (it's wanted by now: its own request takes it)
-          this.sampleScanTone(canvas, n);
+          this.samplePage(canvas, n);
           setTimeout(() => (canvas.width = canvas.height = 1), 1500); // (once it has been put away)
         })
         .catch(() => {});
@@ -245,6 +264,8 @@ export class Pages {
     this.requestPage(r + 1, priority + 2);
     this.requestPage(l - 1, priority + 3);
     this.requestPage(l - 2, priority + 3);
+    if (this.search) this.markFinds();
+    this.readyWords();
   }
 
 
@@ -256,9 +277,10 @@ export class Pages {
       this.ink.evict(keep);
     }
     // page images kept: this spread and two either side (each ≈ 18 MB on the GPU at an iPad's resolution)
-    if (this.pages.size <= 10) return;
-    const lo = 2 * this.s - 4;
-    const hi = 2 * this.s + 5;
+    const two = this.texH < 2700; // (one of the larger ones: that many more bytes)
+    if (this.pages.size <= (two ? 10 : 7)) return;
+    const lo = 2 * this.s - (two ? 4 : 2);
+    const hi = 2 * this.s + (two ? 5 : 3);
     for (const [n, rec] of this.pages) {
       if ((n < lo || n > hi) && rec.tex) {
         let inUse = false;
@@ -275,10 +297,11 @@ export class Pages {
 
   onZoomSettled() {
     if (!this.doc) return;
-    const near = this.zoom * (this.app.magnifier.enabled ? 1.9 : 1);
+    const glass = this.app.magnifier.enabled ? 1.9 : 1;
+    const near = (this.zoom / (this.alone || 1)) * glass;
     const want = Math.round(clamp(this.texH * Math.max(1, near * 0.95), 0, this.texMax));
     const l = 2 * this.s;
-    this.ink.sharpen(near > 1.25 ? [l, l + 1] : []);
+    this.ink.sharpen(this.zoom * glass > 1.25 ? [l, l + 1] : []);
     if (want > this.texH * 1.1) {
       this.requestPage(l, 0, want);
       this.requestPage(l + 1, 0, want);

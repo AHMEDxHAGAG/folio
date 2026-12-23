@@ -36,8 +36,18 @@ export const ICON = {
   book: svg('<path d="M6 19V5.6a2 2 0 0 1 2-2h10.4v13.6H7.9A1.9 1.9 0 0 0 6 19zm0 0a1.6 1.6 0 0 0 1.7 1.5h10.7v-3.3"/>'),
   open: svg(`<path d="M12 18.6c-2.3-1.4-5-1.7-8.2-1.2V6.8c3.2-.5 5.9-.2 8.2 1.2 2.3-1.4 5-1.7 8.2-1.2v10.6c-3.2-.5-5.9-.2-8.2 1.2zM12 8v10.6"/>`),
   loupe: svg('<circle cx="10.4" cy="10.4" r="6.2"/><path d="M15 15l5.2 5.2"/>'),
+  // (a lens over a letter, not the loupe that stands for a search)
+  glass: svg('<circle cx="11" cy="10.6" r="7.3"/><path d="M16.4 15.9l4.2 4.4M8.2 13.7l2.8-6.6 2.8 6.6M9.1 11.7h3.8"/>'),
+  copy: svg('<rect x="8.6" y="8.4" width="11.2" height="12" rx="1.8"/><path d="M5.8 15.6H5.2A1.4 1.4 0 0 1 3.8 14.2V5a1.4 1.4 0 0 1 1.4-1.4h8.6A1.4 1.4 0 0 1 15.2 5v.6"/>'),
+  pages: svg('<path d="M4.4 4.2h6v7h-6zM13.6 4.2h6v7h-6zM4.4 13.6h6v6.6h-6zM13.6 13.6h6v6.6h-6z"/>'),
+  shelf: svg('<path d="M3.6 19.6h16.8M5.4 19.4V6.2h3.4v13.2M8.8 19.4V4.4h3.8v15M13.9 19.1l-.1-.4 3.4-12 3 .9-3.4 12"/>'),
+  redo: svg('<path d="M15.6 4.8l4 4.1-4 4.1M19.2 8.9H9.8a5.2 5.2 0 0 0 0 10.4h3.4"/>'),
   undo: svg('<path d="M8.4 4.8 4.4 8.9l4 4.1M4.8 8.9h9.4a5.2 5.2 0 0 1 0 10.4h-3.4"/>'),
   mark: svg('<path d="M4.4 19.6l1.1-4.3L16 4.8l3.2 3.2L8.7 18.5zM13.8 7l3.2 3.2"/>'),
+  keep: svg('<path d="M12 3.6v11M8.2 11 12 14.8 15.8 11M4.6 14.8v4.6h14.8v-4.6"/>'),
+  bring: svg('<path d="M12 15V4M8.2 7.6 12 3.8l3.8 3.8M4.6 14.8v4.6h14.8v-4.6"/>'),
+  moon: svg('<path d="M19.4 14.2A8 8 0 0 1 9.8 4.6a8 8 0 1 0 9.6 9.6z"/>'),
+  lines: svg('<path d="M4 6.2h16M4 18h16"/><path d="M4.6 12.1h11.6" stroke-width="5" opacity=".45"/><path d="M4 12.1h16"/>'),
   // the ends of a slider
   dim: svg(`<circle cx="12" cy="12" r="3"/>${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => dot(+(12 + 6.4 * Math.cos((i * Math.PI) / 4)).toFixed(2), +(12 + 6.4 * Math.sin((i * Math.PI) / 4)).toFixed(2), 0.85)).join('')}`),
   bright: svg('<circle cx="12" cy="12" r="4.1"/><path d="M18.90 12.00L21.30 12.00M16.88 16.88L18.58 18.58M12.00 18.90L12.00 21.30M7.12 16.88L5.42 18.58M5.10 12.00L2.70 12.00M7.12 7.12L5.42 5.42M12.00 5.10L12.00 2.70M16.88 7.12L18.58 5.42"/>'),

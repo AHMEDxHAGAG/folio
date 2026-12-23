@@ -22,3 +22,6 @@ export function typing(field, enter = () => field.blur()) {
     if (e.key === 'Escape') field.blur();
   });
 }
+
+/** A field to search with, as it stands in a panel's head. */
+export const field = (id, name, value = '') => `<label class="find">${ICON.loupe}<input type="search" id="${id}" value="${esc(value)}" aria-label="${name}" placeholder="" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search"><span class="n" aria-live="polite"></span></label>`;

@@ -8,6 +8,7 @@
 //   marks  { key:"<id>|<page>", bookId, page, strokes[] }
 
 import { drop } from './pagestore.js';
+import { drop as dropText } from './textstore.js';
 
 const DB_NAME = 'folio-library';
 const DB_VERSION = 1;
@@ -71,8 +72,14 @@ export function listBooks() {
   return tx(['books'], 'readonly', (t) => reqP(t.objectStore('books').getAll()));
 }
 
+// (`commit`: written even if the app is closed the next moment)
+const commit = (t) => t.commit && t.commit();
+
 export function putBook(book) {
-  return tx(['books'], 'readwrite', (t) => reqP(t.objectStore('books').put(book)));
+  return tx(['books'], 'readwrite', (t) => {
+    t.objectStore('books').put(book);
+    commit(t);
+  });
 }
 
 /** Save several books in one transaction. */
@@ -102,6 +109,7 @@ export function getCover(id) {
 
 export async function deleteBook(id) {
   drop(id);
+  dropText(id);
   const keys = await tx(['marks'], 'readonly', (t) =>
     reqP(t.objectStore('marks').index('bookId').getAllKeys(IDBKeyRange.only(id))),
   );
@@ -129,6 +137,7 @@ export function putMarks(bookId, page, strokes) {
     const s = t.objectStore('marks');
     if (!strokes || !strokes.length) s.delete(key);
     else s.put({ key, bookId, page, strokes });
+    commit(t);
   });
 }
 

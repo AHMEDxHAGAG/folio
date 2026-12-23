@@ -14,8 +14,9 @@ import { restyleBookMaterials } from './book3d.js';
 import { UI } from './ui.js';
 import { Loupe } from './loupe.js';
 import * as store from './store.js';
+import { makeBackup, openBackup, restoreBackup } from './backup.js';
 import { importFiles, exportAnnotated, folderShelves, filesFromDrop } from './library.js';
-import { openPdf, samplePaperTone, TONE_V } from './pdfdoc.js';
+import { openPdf, samplePages, TONE_V } from './pdfdoc.js';
 import { GROUPS, ORDERS, layout as arrangeLayout, sortBooks, loadShelves, saveShelves, reconcileShelves, newShelfId, seedManualOrder, orderBetween } from './arrange.js';
 import {
   luminance,
@@ -270,7 +271,7 @@ class App {
       for (;;) {
         await wait(1200);
         while (this.reader.active) await wait(2500);
-        const m = this.metas.find((x) => !x.pageTone && !tried.has(x.id));
+        const m = this.metas.find((x) => (!x.pageTone || x.inner == null) && !tried.has(x.id));
         if (!m) break;
         tried.add(m.id);
         const blob = await store.getFile(m.id).catch(() => null);
@@ -278,14 +279,20 @@ class App {
         let doc = null;
         try {
           doc = await openPdf(await blob.arrayBuffer());
-          const tone = await samplePaperTone(doc);
+          const { tone, inner } = await samplePages(doc);
           // the library may have been reloaded meanwhile: write to the book as it is now
           const cur = this.metas.find((x) => x.id === m.id);
-          if (!tone || !cur || cur.pageTone) continue;
-          cur.pageTone = tone;
-          cur.toneV = TONE_V;
+          if (!cur) continue;
+          cur.inner ??= inner;
+          const toned = !tone || cur.pageTone;
+          if (!toned) {
+            cur.pageTone = tone;
+            cur.toneV = TONE_V;
+          }
           await store.putBook(cur);
           const e = this.shelf.all.get(cur.id);
+          if (e) e.meta.inner = cur.inner;
+          if (toned) continue;
           if (e) {
             e.meta.pageTone = tone;
             if (e !== this.shelf.hiddenEntry) this.shelf.syncPaper(e);
@@ -339,7 +346,7 @@ class App {
     if (pk.where === 'reader') this.reader.jumpTo(pk.flag.spread);
     else if (!this.reader.isOpen) {
       this.ui.closePanel();
-      this.reader.open(pk.entry, { at: pk.flag.spread });
+      this.reader.open(pk.entry, { at: 2 * pk.flag.spread });
     }
   }
 
@@ -497,7 +504,18 @@ class App {
     this.handledCache.get(meta).src = meta.handled;
     meta.turns = (meta.turns || 0) + 1;
     clearTimeout(this.turnSaveT);
-    this.turnSaveT = setTimeout(() => store.putBook(meta).catch(() => {}), 2000);
+    this.turnSave = () => {
+      this.turnSave = null;
+      store.putBook(meta).catch(() => {});
+    };
+    this.turnSaveT = setTimeout(() => this.turnSave && this.turnSave(), 2000);
+  }
+
+  /** The app is being put away or closed: whatever was still waiting to be saved is saved at once. */
+  saveNow() {
+    clearTimeout(this.turnSaveT);
+    if (this.turnSave) this.turnSave();
+    this.reader.saveNow();
   }
 
   // ---------------------------------------------------------------- your shelves
@@ -658,7 +676,7 @@ class App {
       return;
     }
     // opened at a page: where you were reading is kept to go back to
-    this.pending = { id, at: page ? clamp(Math.floor(page / 2), 0, Math.ceil(meta.pages / 2)) : null };
+    this.pending = { id, at: page || null };
     this.selectBook(id);
   }
 
@@ -761,24 +779,76 @@ class App {
     try {
       this.ui.toast('Exporting…', 6000);
       const { blob, name, count } = await exportAnnotated(meta);
-      const file = new File([blob], name, { type: 'application/pdf' });
-      if (navigator.canShare && this.isTouch && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: meta.title }).catch(() => {});
-      } else {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 20000);
-      }
-      this.ui.toast(count ? `Exported with ${count} mark${count === 1 ? '' : 's'}` : 'Exported');
+      if (await this.giveFile(new File([blob], name, { type: 'application/pdf' }), meta.title)) this.ui.toast(count ? `Exported with ${count} mark${count === 1 ? '' : 's'}` : 'Exported');
     } catch (err) {
       console.error(err);
       this.ui.toast('Export failed: ' + (err.message || err));
     }
+  }
+
+  /** Hand a file over: on a tablet to its share sheet, else as a download. False: it was turned down. */
+  async giveFile(file, title, tapped = false) {
+    if (navigator.canShare && this.isTouch && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title });
+        return true;
+      } catch (err) {
+        if (err.name === 'AbortError') return false;
+        // (it took longer to make than a tap counts for: one more)
+        if (err.name === 'NotAllowedError' && !tapped) return (await this.ui.offer(file.name)) ? this.giveFile(file, title, true) : false;
+      }
+    }
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    return true;
+  }
+
+  /** Everything in one file (backup.js). */
+  async backUp() {
+    if (this.backing) return;
+    this.backing = true;
+    try {
+      this.saveNow();
+      const file = await makeBackup(this.metas, (i, n, title) => this.ui.toast(title || 'Backup', 60000, (i + 0.5) / n));
+      this.ui.hideToast();
+      if (await this.giveFile(file, 'Folio')) this.ui.toast(`${this.metas.length} ${this.metas.length === 1 ? 'book' : 'books'} saved`, 3000);
+    } catch (err) {
+      console.error('backup', err);
+      this.ui.toast('The backup failed: ' + (err.message || err), 7000);
+    } finally {
+      this.backing = false;
+    }
+  }
+
+  /** … and brought back: what is missing here is added, nothing is taken away. */
+  bringBack(file) {
+    return this.queueImport(1, async () => {
+      const back = await openBackup(file);
+      if (!back) return this.ui.toast('That is not a Folio backup', 5000);
+      this.saveNow();
+      const res = await restoreBackup(back, this.metas, (i, n, title) => this.ui.toast(title, 60000, (i + 0.5) / n));
+      if (res.settings) {
+        location.reload(); // (the settings came along: they count from the start)
+        return;
+      }
+      this.shelves = loadShelves();
+      const parts = [`${res.added.length} added`];
+      if (res.joined) parts.push(`${res.joined} already here`);
+      if (res.lost.length) parts.push(`no PDF for ${res.lost.slice(0, 2).join(', ')}${res.lost.length > 2 ? ` and ${res.lost.length - 2} more` : ''}`);
+      this.ui.toast(parts.join(', '), res.lost.length ? 9000 : 3000);
+      if (this.reader.isOpen) {
+        this.metas = await store.listBooks().then((all) => all.map((m) => this.metas.find((x) => x.id === m.id) || m)); // (the open book stays the same object)
+        this.libraryDirty = true;
+        if (res.marked.includes(this.reader.meta.id)) await this.reader.reloadMarks();
+        this.reader.syncFlags();
+      } else await this.loadLibrary(res.added.length ? res.added[res.added.length - 1].id : null);
+    });
   }
 
   pickFiles() {
@@ -798,8 +868,11 @@ class App {
    * together) give several shelves. A shelf of the same name gets the new books; books already in the library
    * that stand on no shelf join it. The bookcase shows the shelf while it fills.
    */
-  async addFolder(files, pathOf) {
-    if (this.importing) return;
+  addFolder(files, pathOf) {
+    return this.queueImport(files.length, () => this.takeFolder(files, pathOf));
+  }
+
+  async takeFolder(files, pathOf) {
     let groups = folderShelves(files, pathOf);
     if (!groups.length) {
       this.ui.toast('No PDFs in that folder', 2600);
@@ -810,12 +883,11 @@ class App {
     const loose = groups.find((g) => !g.name);
     if (loose && groups.length === 1) loose.name = 'New shelf';
     else if (loose) groups = groups.filter((g) => g !== loose);
-    this.importing = true;
     const total = groups.reduce((n, g) => n + g.files.length, 0);
     const reading = this.reader.isOpen;
     let done = 0;
     let lastId = null;
-    const report = { added: 0, moved: 0, skipped: 0, failed: 0, shelves: [] };
+    const report = { added: 0, moved: 0, skipped: 0, failed: [], shelves: [] };
     try {
       if (this.group !== 'shelves') {
         this.group = 'shelves';
@@ -867,19 +939,17 @@ class App {
         report.added += res.added.length;
         report.moved += moved.length;
         report.skipped += res.skipped.length - moved.length;
-        report.failed += res.failed.length;
+        report.failed.push(...res.failed);
       }
       // the summary
-      const parts = [];
+      const said = [];
       const shelfNames = report.shelves.map((x) => `“${x.name}”`).join(', ');
       if (report.added || report.moved) {
         const n = report.added + report.moved;
         const secs = new Set(this.metas.filter((m) => report.shelves.some((x) => x.id === m.shelf) && m.section).map((m) => m.shelf + '|' + m.section)).size;
-        parts.push(`${n} added to ${shelfNames}${secs ? ` in ${secs} section${secs === 1 ? '' : 's'}` : ''}`);
-      } else parts.push(`Nothing new for ${shelfNames}`);
-      if (report.skipped) parts.push(`${report.skipped} already here`);
-      if (report.failed) parts.push(`${report.failed} unreadable`);
-      this.ui.toast(parts.join(', '), 4200);
+        said.push(`${n} added to ${shelfNames}${secs ? ` in ${secs} section${secs === 1 ? '' : 's'}` : ''}`);
+      } else said.push(`Nothing new for ${shelfNames}`);
+      this.importDone({ skipped: report.skipped, failed: report.failed, said }, 4200);
       clearTimeout(this.importT);
       this.importT = 0;
       if (reading) this.libraryDirty = true;
@@ -890,11 +960,10 @@ class App {
         if (ri >= 0 && ri !== this.shelf.r) this.shelf.goToRow(ri);
       }
     } finally {
-      this.importing = false;
       clearTimeout(this.importT);
       this.importT = 0;
     }
-    if (loose && loose.name === '') await this.addFiles(loose.files);
+    if (loose && loose.name === '') this.addFiles(loose.files); // (next in the queue)
   }
 
   /** While a folder comes in: stand the new books on the shelf every couple of seconds. */
@@ -911,33 +980,63 @@ class App {
     }, 1800);
   }
 
-  async addFiles(files) {
-    if (this.importing) return;
-    this.importing = true;
-    try {
-      // in the bookcase, new books go onto the shelf you are looking at
-      const shelfId = this.shelf.mode === 'case' ? this.shelf.row.shelfId : null;
-      const s = this.shelves.find((x) => x.id === shelfId);
-      const res = await importFiles(
-        files,
-        this.metas,
-        (i, n, name) => this.ui.toast(name, 60000, (i + 0.5) / n),
-        { shelf: s ? s.id : null, shelfName: s ? s.name : null, order: this.sort === 'manual' ? Math.max(0, ...this.metas.map((m) => m.order || 0)) + 1024 : null },
-      );
-      const parts = [];
-      if (res.added.length) parts.push(`${res.added.length} added`);
-      if (res.skipped.length) parts.push(`${res.skipped.length} already here`);
-      if (res.failed.length) parts.push(`${res.failed.length} unreadable`);
-      this.ui.toast(parts.join(', ') || 'Nothing new');
-      if (res.added.length && !this.reader.isOpen) {
-        this.metas = await store.listBooks();
-        await this.loadLibrary(res.added[res.added.length - 1].id);
-      } else if (res.added.length) {
-        this.metas = await store.listBooks();
-        this.libraryDirty = true;
-      }
-    } finally {
-      this.importing = false;
+  /** What a finished import has to say; while more waits, it is kept for the end. `said`: about a folder's shelves. */
+  importDone({ added = 0, skipped = 0, failed = [], said = [] }, ms) {
+    const t = (this.imported ||= { added: 0, skipped: 0, failed: [], said: [] });
+    t.added += added;
+    t.skipped += skipped;
+    t.failed.push(...failed);
+    t.said.push(...said);
+    if (this.importing > 1) return;
+    this.imported = null;
+    const parts = t.said;
+    if (t.added) parts.push(`${t.added} added`);
+    if (t.skipped) parts.push(`${t.skipped} already here`);
+    const n = t.failed.length;
+    if (n) parts.push(`can’t read ${t.failed.slice(0, 2).join(', ')}${n > 2 ? ` and ${n - 2} more` : ''}`);
+    const msg = parts.join(', ') || 'Nothing new';
+    this.ui.toast(msg[0].toUpperCase() + msg.slice(1), n ? 9000 : ms);
+  }
+
+  /**
+   * One lot of books comes in at a time. What is chosen meanwhile waits its turn, and says so. `importing`: how many lots
+   * are still to be done.
+   */
+  queueImport(count, job) {
+    if (this.importing) this.ui.toast(`${count} more to come`, 1600);
+    this.importing = (this.importing || 0) + 1;
+    this.imports = (this.imports || Promise.resolve()).then(job).catch((err) => {
+      console.error('import', err);
+      this.ui.toast('Import failed: ' + (err.message || err), 6000);
+    }).finally(() => this.importing--);
+    return this.imports;
+  }
+
+  addFiles(files) {
+    const back = files.filter((f) => /\.zip$/i.test(f.name));
+    for (const f of back) this.bringBack(f);
+    files = files.filter((f) => !back.includes(f));
+    if (!files.length) return this.imports;
+    // in the bookcase, new books go onto the shelf you are looking at (now, not when their turn comes)
+    const shelfId = this.shelf.mode === 'case' ? this.shelf.row.shelfId : null;
+    return this.queueImport(files.length, () => this.takeFiles(files, shelfId));
+  }
+
+  async takeFiles(files, shelfId) {
+    const s = this.shelves.find((x) => x.id === shelfId);
+    const res = await importFiles(
+      files,
+      this.metas,
+      (i, n, name) => this.ui.toast(name, 60000, (i + 0.5) / n),
+      { shelf: s ? s.id : null, shelfName: s ? s.name : null, order: this.sort === 'manual' ? Math.max(0, ...this.metas.map((m) => m.order || 0)) + 1024 : null },
+    );
+    this.importDone({ added: res.added.length, skipped: res.skipped.length, failed: res.failed }, 2200);
+    if (res.added.length && !this.reader.isOpen) {
+      this.metas = await store.listBooks();
+      await this.loadLibrary(res.added[res.added.length - 1].id);
+    } else if (res.added.length) {
+      this.metas = await store.listBooks();
+      this.libraryDirty = true;
     }
   }
 
@@ -962,11 +1061,21 @@ class App {
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     const input = document.getElementById('file-input');
     input.addEventListener('change', () => {
-      if (input.files && input.files.length) this.addFiles([...input.files]);
+      const files = [...(input.files || [])];
+      input.value = ''; // (so that the same file can be chosen again)
+      if (files.length) this.addFiles(files);
+    });
+    const back = document.getElementById('backup-input');
+    back.addEventListener('change', () => {
+      const [file] = back.files || [];
+      back.value = '';
+      if (file) this.bringBack(file);
     });
     const folder = document.getElementById('folder-input');
     folder.addEventListener('change', () => {
-      if (folder.files && folder.files.length) this.addFolder([...folder.files]);
+      const files = [...(folder.files || [])];
+      folder.value = '';
+      if (files.length) this.addFolder(files);
     });
 
     c.addEventListener('pointerdown', (e) => this.onPointerDown(e));
@@ -975,8 +1084,13 @@ class App {
     window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
     c.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     window.addEventListener('keydown', (e) => this.onKey(e));
+    // is Ctrl (⌘) really held? a pinch on a touchpad only says so (see wheelZoom)
+    for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => (this.ctrlDown = e.ctrlKey || e.metaKey), true);
+    window.addEventListener('blur', () => (this.ctrlDown = false));
+    window.addEventListener('pagehide', () => this.saveNow());
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) {
+      if (document.hidden) this.saveNow();
+      else {
         this.lastT = performance.now() / 1000;
         this.invalidate();
       }
@@ -1221,7 +1335,13 @@ class App {
       if (this.ui.escape()) return;
       if (this.peek) return this.clearPeek();
     }
-    if (e.key === 'l' || (e.key === 'c' && this.reader.isOpen)) {
+    if (e.key === '/' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f')) {
+      if (this.metas.length) this.ui.openSearch();
+      e.preventDefault();
+      return;
+    }
+    const plain = !e.ctrlKey && !e.metaKey;
+    if (plain && (e.key === 'l' || (e.key === 'c' && this.reader.isOpen))) {
       this.ui.toggleLightPop();
       e.preventDefault();
       return;

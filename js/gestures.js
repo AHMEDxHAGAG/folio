@@ -25,6 +25,8 @@ function penTilt(e) {
   return Math.atan(1 / Math.hypot(tx, ty));
 }
 
+const NOTCH = 0.12; // a notch of the mouse wheel zooms by an eighth
+
 export class Gestures {
   // =============================================================== geometry queries
   ndc(x, y) {
@@ -100,8 +102,11 @@ export class Gestures {
     if (e.pointerType === 'pen') this.app.penSeen = true;
     if (this.phase !== 'reading') return;
 
+    clearTimeout(this.holdT);
     if (this.pointers.size === 2) {
       // pinch: abandon whatever the first finger started
+      if (this.gesture && this.gesture.mode === 'pick') this.offerPicked();
+      if (this.drawing && this.drawing.mode === 'follow') this.followEnd(false);
       if (this.gesture && this.gesture.mode === 'catch') this.brakeAll(false);
       if (this.drawing) {
         this.ink.cancel();
@@ -123,6 +128,19 @@ export class Gestures {
     }
     if (this.pointers.size > 2) return;
 
+    // something is picked up: by one of its ends it's drawn further out or in; a touch anywhere else lets go of it
+    let quiet = false;
+    if (this.picked) {
+      const grip = this.gripPicked(e.clientX, e.clientY);
+      if (grip) {
+        this.gesture = grip;
+        this.app.ui.hidePicked();
+        return;
+      }
+      this.dropPicked();
+      quiet = true;
+    }
+
     const drawing = this.tool && (e.pointerType !== 'touch' || !this.app.penSeen);
     if (drawing) {
       const hit = this.hitPage(e.clientX, e.clientY);
@@ -131,6 +149,8 @@ export class Gestures {
         if (this.tool === 'eraser') {
           this.ink.eraseAt(hit.page, hit.u, hit.v);
           this.drawing = { mode: 'erase', leaf: hit.leaf, front: hit.front, pen, id: e.pointerId };
+        } else if (this.followFrom(hit)) {
+          this.drawing = { mode: 'follow', leaf: hit.leaf, front: hit.front, page: hit.page, pen, id: e.pointerId };
         } else {
           this.ink.begin(hit.page, this.tool, hit.u, hit.v, penPressure(e), penTilt(e));
           this.drawing = { mode: 'ink', leaf: hit.leaf, front: hit.front, page: hit.page, pen, id: e.pointerId };
@@ -141,9 +161,9 @@ export class Gestures {
       }
     }
 
-    const zoomed = this.zoomTarget > 1.05;
+    const { zoomed } = this;
     if (hand) {
-      this.gesture = { mode: 'pending', zoomed, hand };
+      this.gesture = { mode: 'pending', zoomed, hand, quiet };
       return;
     }
     if (this.flights.length && !zoomed && !this.fan) {
@@ -156,11 +176,12 @@ export class Gestures {
       }
     }
     const hit = this.hitPage(e.clientX, e.clientY);
+    this.armHold(hit, p);
     if (hit && hit.uvx > 0.78 && !zoomed && !this.fan) {
       // grabbed near the fore-edge: lift the leaf right away
       const dir = hit.front ? +1 : -1;
       if (this.startDrag(dir, e.clientX, e.clientY)) {
-        this.gesture = { mode: 'turn' };
+        this.gesture = { mode: 'turn', quiet };
         return;
       }
     }
@@ -168,11 +189,11 @@ export class Gestures {
       // on the page block's own edge, or just beyond the page: that is its outer edge too
       const dir = this.hitEdge(e.clientX, e.clientY, 1);
       if (dir && this.startDrag(dir, e.clientX, e.clientY)) {
-        this.gesture = { mode: 'turn' };
+        this.gesture = { mode: 'turn', quiet };
         return;
       }
     }
-    this.gesture = { mode: 'pending', hit, zoomed };
+    this.gesture = { mode: 'pending', hit, zoomed, quiet };
   }
 
 
@@ -210,6 +231,11 @@ export class Gestures {
       this.app.invalidate();
       return;
     }
+    if (this.drawing && this.drawing.mode === 'follow') {
+      const at = e.pointerId === this.drawing.id && this.spotOn(this.drawing.page, e.clientX, e.clientY);
+      if (at) this.followTo(at[0], at[1]);
+      return;
+    }
     if (this.drawing) {
       if (e.pointerId !== this.drawing.id) return;
       // the Pencil reports at 240 Hz; take every sample the browser coalesced into this event
@@ -233,6 +259,10 @@ export class Gestures {
       return;
     }
     if (!g) return;
+    if (g.mode === 'pick') {
+      this.dragPicked(g, e.clientX, e.clientY);
+      return;
+    }
     if (g.mode === 'catch' && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 8) {
       // a swipe on with the leaf's own turn queues the next one; pulled any other way, the leaf is caught
       const sx = e.clientX - p.x0;
@@ -259,7 +289,8 @@ export class Gestures {
         g.pan0 = this.panTarget.clone();
       } else if (Math.abs(dx) > Math.abs(dy) * 0.8 && !this.fan) {
         const dir = dx < 0 ? +1 : -1;
-        if (this.startDrag(dir, p.x0, p.y0, true)) {
+        if (this.across(dir)) this.startSlide(g);
+        else if (this.startDrag(dir, p.x0, p.y0, true)) {
           g.mode = 'turn';
           this.updateDrag(e.clientX, e.clientY);
         } else if (this.flights.length) {
@@ -267,6 +298,7 @@ export class Gestures {
         } else g.mode = 'none';
       } else g.mode = 'none';
     }
+    if (g.mode === 'slide') this.slide(g, dx);
     if (g.mode === 'pan') {
       const wpp = this.worldPerPx(this.zoomTarget);
       this.panTarget.x = g.pan0.x - dx * wpp;
@@ -282,11 +314,23 @@ export class Gestures {
     const p = this.pointers.get(e.pointerId);
     this.pointers.delete(e.pointerId);
     if (!p) return;
+    clearTimeout(this.holdT);
     const g = this.gesture;
+    if (g && g.mode === 'pick') {
+      this.gesture = null;
+      this.offerPicked();
+      return;
+    }
+    if (g && g.mode === 'slide') {
+      this.gesture = null;
+      this.endSlide(e.type === 'pointercancel' ? 0 : p.vx);
+      return;
+    }
     if (this.drawing) {
       if (e.pointerId !== this.drawing.id) return;
       if (this.drawing.pen) this.penUpAt = e.timeStamp || performance.now();
       if (this.drawing.mode === 'ink') this.ink.end();
+      if (this.drawing.mode === 'follow') this.followEnd(e.type !== 'pointercancel');
       this.drawing = null;
       this.updateBar();
       this.app.invalidate();
@@ -294,14 +338,17 @@ export class Gestures {
       return;
     }
     if (g && g.mode === 'pinch') {
-      if (this.pointers.size < 2) this.gesture = this.pointers.size ? { mode: 'none' } : null;
+      if (this.pointers.size < 2) {
+        this.gesture = this.pointers.size ? { mode: 'none' } : null;
+        this.settleView();
+      }
       return;
     }
     if (g && g.mode === 'catch') {
       // let go before it was taken: they fly on, and a quick tap still does what a tap does
       this.brakeAll(false);
       this.gesture = null;
-      if (e.type !== 'pointercancel' && (e.timeStamp || performance.now()) - p.t0 < this.app.tapMs) this.tap(p.x0, p.y0, p.type);
+      if (e.type !== 'pointercancel' && (e.timeStamp || performance.now()) - p.t0 < this.app.tapMs) this.tap(p.x0, p.y0, p.type, e.timeStamp);
       this.app.invalidate();
       return;
     }
@@ -310,20 +357,21 @@ export class Gestures {
       const fl = this.flights.find((f) => f.mode === 'drag');
       const quick = (e.timeStamp || performance.now()) - p.t0 < this.app.tapMs;
       // a tap on the fore-edge turns the page, from where your finger had lifted it
-      if (fl && !fl.caught && moved < 10 && quick && e.type !== 'pointercancel') this.tapDrag(fl);
+      if (fl && !fl.caught && moved < 10 && quick && !g.quiet && e.type !== 'pointercancel') this.tapDrag(fl);
       else this.releaseDrag(e.type === 'pointercancel', p.vx);
       this.gesture = null;
       return;
     }
     if (g && g.mode === 'pending' && e.type !== 'pointercancel') {
       const quick = (e.timeStamp || performance.now()) - p.t0 < this.app.tapMs;
-      if (quick && !g.hand) this.tap(p.x0, p.y0, p.type);
+      if (quick && !g.hand && !g.quiet) this.tap(p.x0, p.y0, p.type, e.timeStamp);
     }
     if (!this.pointers.size) this.gesture = null;
   }
 
 
-  tap(x, y, type) {
+  /** at: when it happened (a busy device may only get to it later). */
+  tap(x, y, type, at) {
     // a flag first (its first tap only raises it, see App.flagTap)
     const fl = this.pickFlag(x, y);
     if (fl) {
@@ -332,29 +380,47 @@ export class Gestures {
     }
     this.app.clearPeek();
     const W = this.app.width;
-    const now = performance.now();
-    const dbl = !this.flights.length && now - this.lastTap.t < this.app.tapMs * 0.75 && Math.hypot(x - this.lastTap.x, y - this.lastTap.y) < 40;
-    this.lastTap = { t: now, x, y };
+    const now = at || performance.now();
     const zone = x / W;
-    const zoomed = this.zoomTarget > 1.05;
-    if (dbl && (type === 'mouse' || (zone > 0.3 && zone < 0.7) || zoomed)) {
-      this.lastTap.t = 0;
+    const { zoomed } = this;
+    // Twice on the text: closer, or back. The first tap has been answered already (nobody waits for a page to turn), so
+    // the second takes that back. In the outer margins every tap turns, however fast they come; and so it does while
+    // pages are flying over one after another.
+    const last = this.lastTap;
+    const near = now - last.t < this.app.tapMs * 0.75 && Math.hypot(x - last.x, y - last.y) < 40;
+    const alone = this.flights.length === (last.turned ? 1 : 0) && (!last.turned || this.flights[0] === last.turned);
+    if (near && alone && !this.inMargin(x, y, zoomed)) {
+      this.lastTap = { t: 0, x: 0, y: 0 };
+      if (last.turned) this.layBack(last.turned);
+      if (last.bars) this.app.ui.toggleChrome();
       this.toggleZoomAt(x, y);
       return;
     }
+    const n = this.flights.length;
+    this.lastTap = { t: now, x, y, turned: null, bars: false };
+    let dir = 0;
     if (type === 'mouse') {
       // click a page: right page → forward, left page → back
       const hit = this.hitPage(x, y);
-      if (hit) {
-        if (hit.front) this.next();
-        else this.prev();
+      if (hit) dir = hit.front ? 1 : -1;
+    } else {
+      const edge = zoomed ? 0.1 : 0.4;
+      dir = zone > 1 - edge ? 1 : zone < edge ? -1 : 0;
+      if (!dir) {
+        this.app.ui.toggleChrome(); // the middle of the page: the bars, on or off
+        this.lastTap.bars = true;
       }
-      return;
     }
-    const edge = zoomed ? 0.1 : 0.4;
-    if (zone > 1 - edge) this.next();
-    else if (zone < edge) this.prev();
-    else this.app.ui.toggleChrome(); // the middle of the page: the bars, on or off
+    if (dir > 0) this.next();
+    else if (dir < 0) this.prev();
+    if (this.flights.length > n) this.lastTap.turned = this.flights[n];
+  }
+
+  /** The outer fifth of a page and beyond (zoomed in: of the screen), where a tap only ever turns. */
+  inMargin(x, y, zoomed) {
+    if (zoomed || this.solo) return Math.abs(x / this.app.width - 0.5) > 0.4;
+    const bp = this.bookPoint(x, y);
+    return !bp || Math.abs(bp.x) > this.d.Wp * 0.8;
   }
 
 
@@ -366,7 +432,7 @@ export class Gestures {
       this.app.canvas.style.cursor = 'pointer';
       return;
     }
-    if (this.tool || this.flights.length || this.fan || this.zoomTarget > 1.05) {
+    if (this.tool || this.flights.length || this.fan || this.zoomed) {
       h.target = 0;
     } else {
       // where it is over the page (the raised leaf itself is in the way: by its place over the book)
@@ -394,12 +460,12 @@ export class Gestures {
   wheel(e) {
     if (!this.active || this.phase !== 'reading') return;
     if (e.ctrlKey || e.metaKey) {
-      const z1 = clamp(this.zoomTarget * Math.exp(-e.deltaY * 0.01), 0.85, 4);
-      this.zoomAround(e.clientX, e.clientY, this.zoomTarget, z1, this.panTarget.clone());
+      const z0 = this.zoomTarget;
+      this.zoomAround(e.clientX, e.clientY, z0, this.zoomStep(Math.exp(-this.wheelZoom(e))), this.panTarget.clone());
       this.app.invalidate();
       return;
     }
-    if (this.zoomTarget > 1.05) {
+    if (this.zoomed) {
       const wpp = this.worldPerPx(this.zoomTarget);
       this.panTarget.x += e.deltaX * wpp;
       this.panTarget.y -= e.deltaY * wpp;
@@ -425,6 +491,18 @@ export class Gestures {
 
 
   // =============================================================== zoom helpers
+  /**
+   * How far one wheel event zooms. A mouse wheel says some 100 a notch, two fingers pinching on a touchpad 1 to 10 many
+   * times over, and a browser sends both as "wheel with Ctrl": with the key really down it's the wheel (or a scroll),
+   * without it a pinch. Where the key's press went elsewhere, no single event gets further than a notch.
+   */
+  wheelZoom(e) {
+    const d = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
+    if (this.app.ctrlDown) return clamp(d * 0.001, -0.25, 0.25);
+    return NOTCH * Math.tanh((d * 0.01) / NOTCH);
+  }
+
+
   worldPerPx(zoom = this.zoom) {
     const app = this.app;
     const dist = app.cameraBase.z - this.root.position.z;
@@ -439,60 +517,14 @@ export class Gestures {
     const w1 = this.worldPerPx(z1);
     this.zoomTarget = z1;
     this.panTarget.set(pan0.x + ax * (w0 - w1), pan0.y - ay * (w0 - w1));
-    if (z1 <= 1.001) this.panTarget.set(0, 0);
     this.clampPan();
-  }
-
-
-  clampPan() {
-    const d = this.d;
-    const s = this.root.scale.x;
-    const z = this.zoomTarget;
-    const limX = this.halfWidth * s * Math.max(0, 1 - 0.6 / z) + 0.5;
-    const limY = (d.Hc / 2) * s * Math.max(0, 1 - 0.75 / z) + 0.5;
-    if (z <= 1.02) {
-      this.panTarget.set(0, 0);
-      return;
-    }
-    this.panTarget.x = clamp(this.panTarget.x, -limX, limX);
-    this.panTarget.y = clamp(this.panTarget.y, -limY, limY);
   }
 
 
   setZoom(z) {
     z = clamp(z, 0.85, 4);
     this.zoomAround(this.app.width / 2, this.app.height / 2, this.zoomTarget, z, this.panTarget.clone());
+    this.panSoft = 0.14;
     this.app.invalidate();
   }
-
-
-  toggleZoomAt(x, y) {
-    if (this.zoomTarget > 1.05) {
-      this.zoomTarget = 1;
-      this.panTarget.set(0, 0);
-      this.app.invalidate();
-      return;
-    }
-    // fit the page under the pointer
-    const app = this.app;
-    const hit = this.hitPage(x, y);
-    const leftSide = hit ? !hit.front : x < app.width / 2;
-    const d = this.d;
-    const s = this.root.scale.x;
-    const dist = app.cameraBase.z - this.root.position.z;
-    const visH = 2 * Math.tan((app.camera.fov * DEG) / 2) * dist;
-    const pagePxH = ((d.Hp * s) / visH) * app.height;
-    const pagePxW = ((d.Wp * s) / visH) * app.height;
-    const availH = app.height - 24; // (the bars float over the book and fade)
-    const z = clamp(Math.min((0.96 * availH) / pagePxH, (0.96 * app.width) / pagePxW), 1.15, 4);
-    this.zoomTarget = z;
-    // centre that page (book frame → world offset relative to the book's anchor)
-    const cx = (leftSide ? -1 : 1) * (d.Wp / 2 + 0.1) * s;
-    const yAnchor = this.root.position.y - app.cameraBase.y;
-    const yOffPx = (app.height / 2 - availH / 2 - 6) * 0; // keep centred
-    this.panTarget.set(cx, yAnchor + yOffPx);
-    this.clampPan();
-    app.invalidate();
-  }
-
 }

@@ -25,6 +25,7 @@
   <div class="cap">
     <button type="button" class="ib r" id="rb-close" data-i="left" data-n="Back to the shelf"></button>
     <button type="button" class="ib" id="now-btn" data-i="index" data-n="All books"></button>
+    <button type="button" class="ib" id="find-btn" data-i="loupe" data-n="Search"></button>
     <button type="button" class="ib s" id="sort-btn" data-i="arrange" data-n="Arrange the shelf" aria-haspopup="true" aria-expanded="false"></button>
   </div>
   <button type="button" id="bar-name" hidden></button>
@@ -36,6 +37,13 @@
     <button type="button" class="ib" id="settings-btn" data-i="settings" data-n="Settings"></button>
   </div>
 </header>
+
+<div id="finder" role="group" aria-label="What was found" hidden>
+  <button type="button" class="ib" id="find-prev" data-i="left" data-n="The one before"></button>
+  <button type="button" id="find-what"></button>
+  <button type="button" class="ib" id="find-next" data-i="right" data-n="The next one"></button>
+  <button type="button" class="ib" id="find-end" data-i="close" data-n="End the search"></button>
+</div>
 
 <section id="empty" hidden>
   <button type="button" id="empty-add" data-i="plus" data-n="Add PDFs"></button>
@@ -58,7 +66,8 @@
   </div>
   <div class="tray-more">
     <button type="button" class="ib" id="rb-undo" data-i="undo" data-n="Undo" disabled></button>
-    <button type="button" class="ib" id="rb-mag" data-i="loupe" data-n="Reading glass" aria-pressed="false"></button>
+    <button type="button" class="ib" id="rb-redo" data-i="redo" data-n="Redo" hidden></button>
+    <button type="button" class="ib" id="rb-mag" data-i="glass" data-n="Reading glass" aria-pressed="false"></button>
   </div>
 </nav>
 <button type="button" id="tray-mini" aria-label="Tools"></button>
@@ -79,6 +88,7 @@
 <div class="pop" id="light-pop" aria-label="Light and room" hidden>
   <div class="lights" id="lp-lights" role="group" aria-label="Lights"></div>
   <div id="lp-more"></div>
+  <div class="line" id="lp-page"><div id="lp-day"></div><button type="button" class="ib toggle" id="lp-dark" data-i="moon" data-n="Dark pages" aria-pressed="false"></button></div>
   <div class="room">
     <div class="swatches" id="lp-wall" role="radiogroup" aria-label="Wall"></div>
     <div class="swatches s" id="lp-board" role="radiogroup" aria-label="Board"></div>
@@ -87,7 +97,15 @@
 
 <div class="pop" id="goto" aria-label="Go to a page" hidden>
   <div class="goto-track"><input type="range" id="goto-range" min="1" max="2" value="1" aria-label="Page"><div id="goto-flags" aria-hidden="true"></div></div>
-  <div class="goto-num"><input type="number" id="goto-num" min="1" inputmode="numeric" enterkeyhint="go" aria-label="Page"><span id="goto-of"></span></div>
+  <div class="goto-num"><input type="text" id="goto-num" inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-label="Page"><span id="goto-of"></span></div>
+  <label class="goto-own"><span>Printed on this page</span><input type="text" id="goto-own" inputmode="numeric" enterkeyhint="done" autocomplete="off"></label>
+</div>
+
+<div class="pop" id="picked" role="group" aria-label="These words" hidden>
+  <button type="button" class="ib" data-act="copy" data-i="copy" data-n="Copy"></button>
+  <button type="button" class="ib" data-mark="yellow"><i class="dot"></i></button>
+  <button type="button" class="ib" data-mark="pink"><i class="dot"></i></button>
+  <button type="button" class="ib" data-act="find" data-i="loupe" data-n="Find in this book"></button>
 </div>
 
 <div class="pop" id="ink-pop" aria-label="Tool" hidden></div>
@@ -102,6 +120,7 @@
 <div id="drop" hidden><span data-i="plus"></span></div>
 <input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
 <input type="file" id="folder-input" webkitdirectory multiple hidden>
+<input type="file" id="backup-input" accept=".zip,application/zip" hidden>
 
 <script type="module" src="js/main.js"></script>
 </body>

@@ -180,7 +180,8 @@ body[data-mode='reading'] .cap,
 #settings-btn[aria-pressed='true'],
 #details-btn[aria-pressed='true'],
 #now-btn[aria-pressed='true'],
-#rb-mag[aria-pressed='true'] {
+#rb-mag[aria-pressed='true'],
+.toggle[aria-pressed='true'] {
   background: var(--fill2);
 }
 @media (hover: hover) {
@@ -219,6 +220,46 @@ body[data-mode='reading'] .cap,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* what was found, to step through: in the bar's middle, while there is a search */
+#finder {
+  position: fixed;
+  top: calc(var(--t) + 9px);
+  left: 0;
+  right: 0;
+  width: fit-content;
+  max-width: calc(100vw - 20px);
+  margin: 0 auto;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  border-radius: 23px;
+  background: var(--panel);
+  box-shadow: var(--lift);
+}
+#finder[hidden] {
+  display: none;
+}
+#find-what {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  height: 46px;
+  line-height: 46px;
+  max-width: 250px;
+}
+#find-what span {
+  font-family: var(--serif);
+  font-size: 18px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#find-what small {
+  flex: none;
+  font-size: 14px;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
 }
 body[data-mode='shelf'] #bar-name {
   background: none;
@@ -450,6 +491,12 @@ body[data-mode='reading'][data-chrome='hidden'][data-tool] #tray-mini {
 #lp-more:not(:empty) {
   margin-top: 12px;
 }
+#lp-page {
+  margin-top: 6px;
+}
+#lp-day {
+  flex: 1;
+}
 .room {
   display: flex;
   justify-content: space-between;
@@ -593,6 +640,9 @@ input[type='range']::-moz-range-thumb {
   background: var(--text2);
   pointer-events: none;
 }
+#f-rest > .seg {
+  margin-bottom: 10px;
+}
 .seg {
   display: flex;
   padding: 3px;
@@ -665,6 +715,25 @@ input[type='range']::-moz-range-thumb {
   color: #fff;
 }
 
+/* what can be done with words picked up */
+#picked {
+  display: flex;
+  padding: 0 3px;
+  border-radius: 23px;
+  overflow: visible;
+  z-index: 13;
+  --from: 5px;
+}
+#picked[hidden] {
+  display: none;
+}
+#picked .dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.2);
+}
+
 /* ------------------------------------------------------------------ the tool in hand */
 #ink-pop {
   width: 332px;
@@ -713,9 +782,10 @@ input[type='range']::-moz-range-thumb {
 #goto {
   width: min(560px, calc(100vw - 24px));
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
-  padding: 8px 18px;
+  gap: 6px 16px;
+  padding: 8px 18px 12px;
 }
 .goto-track {
   position: relative;
@@ -755,8 +825,25 @@ input[type='range']::-moz-range-thumb {
   -moz-appearance: textfield;
   appearance: textfield;
 }
-input[type='number']::-webkit-inner-spin-button {
-  display: none;
+/* a book's own numbering, said by hand */
+.goto-own {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  color: var(--text2);
+  font-size: 14px;
+}
+.goto-own input {
+  width: 66px;
+  height: 36px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--fill);
+  text-align: center;
+  font-size: 16px;
+  color: var(--fg);
 }
 
 /* ------------------------------------------------------------------ the panel */
@@ -803,6 +890,58 @@ input[type='number']::-webkit-inner-spin-button {
 #panel-tools {
   display: flex;
 }
+/* a field to search with */
+.find {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  margin: 2px 4px 4px -8px;
+  padding: 0 12px 0 11px;
+  border-radius: 14px;
+  background: var(--fill);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.find[hidden] {
+  display: none;
+}
+.find svg {
+  width: 20px;
+  height: 20px;
+  color: var(--text2);
+}
+.find input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 17px;
+  color: var(--fg);
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.find input::-webkit-search-cancel-button {
+  display: none;
+}
+.find:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--fill2);
+}
+.find .n {
+  color: var(--text2);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+#panel-tools {
+  flex: 0 1 auto;
+}
+#panel-tools:has(.find:not([hidden])) {
+  flex: 1;
+  min-width: 0;
+}
 .panel-body {
   flex: 1;
   overflow: hidden auto;
@@ -841,8 +980,26 @@ input[type='number']::-webkit-inner-spin-button {
 /* a book, at the head of its details (the panel's own head is only its × then) */
 #panel[data-bare] .panel-head {
   position: absolute;
-  right: 0;
+  inset: 0 0 auto;
   z-index: 1;
+  padding-bottom: 8px;
+  pointer-events: none;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+#panel[data-bare] #panel-close {
+  pointer-events: auto;
+}
+#panel[data-bare] .panel-head h2 {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+#panel[data-bare][data-scrolled] .panel-head {
+  background: var(--panel);
+  box-shadow: 0 1px 0 var(--fill2);
+  pointer-events: auto;
+}
+#panel[data-bare][data-scrolled] .panel-head h2 {
+  opacity: 1;
 }
 #panel[data-bare] .panel-body {
   padding-top: 20px;
@@ -934,6 +1091,145 @@ input[type='number']::-webkit-inner-spin-button {
 .rows .here {
   background: var(--fill);
   font-weight: 600;
+}
+/* what a search found, in the words around it */
+.finds .w {
+  flex: 1;
+  min-width: 0;
+  font: 400 16px/1.38 var(--serif);
+  color: var(--text2);
+  overflow-wrap: anywhere;
+}
+.finds b {
+  font-weight: 400;
+  color: var(--fg);
+  background: color-mix(in srgb, #f3b53c 42%, transparent);
+  border-radius: 3px;
+  padding: 0 1.5px;
+}
+.finds .here {
+  font-weight: 400;
+}
+.finds button {
+  align-items: baseline;
+  padding: 9px 10px;
+}
+.more {
+  width: 100%;
+  margin-bottom: 6px;
+}
+.panel-body > .meter {
+  flex: none;
+  height: 3px;
+  margin: 4px 0 8px;
+}
+/* pages, by their looks */
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px 14px;
+  margin-top: 16px;
+}
+.thumbs button {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  font-size: 14px;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+.thumbs i {
+  position: relative;
+  width: 100%;
+  aspect-ratio: var(--shape);
+  border-radius: 2px;
+  background: #f4f1e8 center / cover;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 2px 7px rgba(0, 0, 0, 0.16);
+}
+.thumbs .flagged::after {
+  content: '';
+  position: absolute;
+  top: -5px;
+  right: 12%;
+  width: 9px;
+  height: 14px;
+  border-radius: 1.5px 1.5px 0 0;
+  background: var(--flag);
+}
+.thumbs .here {
+  color: var(--fg);
+  font-weight: 600;
+}
+.thumbs .here i {
+  outline: 2.5px solid var(--fg);
+  outline-offset: 2.5px;
+}
+/* what you marked and wrote */
+.none {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 90px;
+  color: var(--fill2);
+}
+.none svg {
+  width: 40px;
+  height: 40px;
+}
+.notes {
+  margin-top: 12px;
+}
+.notes button {
+  padding: 9px 10px;
+}
+.notes .w {
+  flex: 1;
+  min-width: 0;
+  font: 400 16px/1.42 var(--serif);
+  overflow-wrap: anywhere;
+}
+.notes mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--c) 46%, transparent);
+  border-radius: 2px;
+  padding: 1px 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.notes canvas {
+  border-radius: 6px;
+  max-width: calc(100% - 50px);
+}
+.notes .flag {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+}
+.notes .flag i {
+  flex: none;
+  width: 10px;
+  height: 24px;
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.1), transparent 30%), var(--flag);
+}
+.notes .flag input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 17px;
+  color: var(--fg);
+  text-overflow: ellipsis;
+}
+.notes .flag button {
+  width: auto;
+  min-width: 44px;
+  justify-content: flex-end;
+  padding: 0;
 }
 .chips {
   display: flex;
@@ -1239,6 +1535,13 @@ input[type='number']::-webkit-inner-spin-button {
   opacity: 1;
   transform: translate(-50%, 0);
 }
+#toast.offer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 8px 8px 20px;
+  pointer-events: auto;
+}
 #toast span {
   display: block;
   overflow: hidden;
@@ -1326,11 +1629,29 @@ body[data-mode='reading'] #empty {
   .tray-tools canvas {
     left: -3px;
   }
+  /* (with a way back or a redo beside them, everything moves up a little) */
+  #tray:has(#rb-back:not([hidden]), #rb-redo:not([hidden])) :is(.tray-tools button, #rb-undo, #rb-redo) {
+    width: 35px;
+    min-width: 35px;
+  }
+  #tray:has(#rb-back:not([hidden]), #rb-redo:not([hidden])) .tray-tools canvas {
+    left: -6px;
+  }
+  #tray:has(#rb-back:not([hidden]), #rb-redo:not([hidden])) #rb-pages {
+    min-width: 48px;
+    padding: 0 2px;
+  }
+  #rb-back {
+    padding: 0 10px 0 6px;
+  }
   body[data-mode='reading'][data-chrome='hidden'] #tray {
     transform: translateY(18px);
   }
   body[data-mode='reading'] #bar-name {
     display: none;
+  }
+  #finder {
+    top: calc(var(--t) + 62px);
   }
   .ib {
     min-width: 42px;

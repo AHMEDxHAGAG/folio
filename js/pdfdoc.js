@@ -282,23 +282,80 @@ export function toneOf(samples) {
 }
 
 /**
- * The paper a PDF's pages show ('#rrggbb'), measured soon after import so the page block is the pages' colour on the shelf
- * before the book is first opened: small renders of three pages from its middle (its first leaves are often another
- * paper), each at its own shape.
+ * How far page n's text stays clear of the spine: its inner margin, as a share of the page's width (0 … ⅓), or null if it
+ * has too little text to tell. Letters are told from a scan's shadow in the fold by how they come and go down the page.
  */
-export async function samplePaperTone(doc) {
+export function innerMargin(canvas, n) {
+  const w = 160;
+  const h = Math.max(40, Math.round((w * canvas.height) / canvas.width));
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(canvas, 0, 0, w, h);
+  const px = x.getImageData(0, 0, w, h).data;
+  const R = 7; // rows either way in which a letter's own paper is looked for
+  const y0 = Math.round(0.08 * h);
+  const y1 = Math.round(0.92 * h);
+  const ink = new Float32Array(w); // per column, counted from the spine: how much of its height is letters
+  const L = new Float32Array(h);
+  for (let i = 0; i < w; i++) {
+    const col = n % 2 ? i : w - 1 - i;
+    for (let y = 0; y < h; y++) {
+      const o = (y * w + col) * 4;
+      L[y] = 0.3 * px[o] + 0.59 * px[o + 1] + 0.11 * px[o + 2];
+    }
+    let k = 0;
+    for (let y = y0; y < y1; y++) {
+      let paper = 0;
+      for (let j = Math.max(0, y - R); j <= Math.min(h - 1, y + R); j++) if (L[j] > paper) paper = L[j];
+      if (paper > 60 && L[y] < 0.86 * paper) k++;
+    }
+    ink[i] = k / (y1 - y0);
+  }
+  const at = (i) => (ink[Math.max(0, i - 1)] + ink[i] + ink[Math.min(w - 1, i + 1)]) / 3;
+  const inside = Array.from({ length: w / 2 }, (_, i) => at(w / 4 + i)).sort((a, b) => a - b);
+  const usual = inside[inside.length >> 1];
+  if (usual < 0.06) return null;
+  const least = 0.4 * usual;
+  for (let i = 1; i < w / 3; i++) if (at(i) > least && (at(i + 1) + at(i + 2) + at(i + 3)) / 3 > least) return i / w;
+  return 1 / 3;
+}
+
+/** A book's inner margin from several pages' [n, innerMargin]: the narrower of its right-hand and left-hand pages'. */
+export function innerOf(samples) {
+  const usual = [1, 0].map((odd) => {
+    const v = samples.filter(([n, m]) => n % 2 === odd && m != null).map((s) => s[1]).sort((a, b) => a - b);
+    return v.length > 1 ? v[v.length >> 1] : 1 / 3; // (one page alone may be a heading or a picture)
+  });
+  return Math.round(Math.min(...usual) * 1000) / 1000;
+}
+
+/**
+ * What a PDF's pages say about the book, measured soon after import: the colour of their paper ('#rrggbb'), so the page
+ * block has it on the shelf before the book is first opened, and how near the text comes to the spine. Small renders of
+ * two right-hand and two left-hand pages from its middle (its first leaves are often another paper), each at its own shape.
+ */
+export async function samplePages(doc) {
   const n = doc.numPages;
-  const samples = [];
-  for (const p of new Set([0.5, 0.3, 0.7].map((k) => Math.round(1 + k * (n - 1))))) {
+  const tones = [];
+  const inner = [];
+  const pages = [0.5, 0.3, 0.7, 0.4].map((k, i) => {
+    const p = Math.round(1 + k * (n - 1));
+    return Math.max(1, Math.min(n, p % 2 === i % 2 ? p + 1 : p)); // (right, left, right, left)
+  });
+  for (const p of new Set(pages)) {
     const page = await doc.getPage(p);
     const vp = page.getViewport({ scale: 1 });
-    const w = 64;
+    const w = 320;
     const c = await renderPageToCanvas(doc, p, w, Math.max(8, Math.round((w * vp.height) / vp.width)));
     const t = marginTone(c);
+    if (t) tones.push(t);
+    inner.push([p, innerMargin(c, p)]);
     c.width = c.height = 1;
-    if (t) samples.push(t);
   }
-  return toneOf(samples);
+  return { tone: toneOf(tones), inner: innerOf(inner) };
 }
 /** Which way a book's pageTone was measured (meta.toneV): before 2, on its first leaves. */
 export const TONE_V = 2;

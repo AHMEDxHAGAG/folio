@@ -1,6 +1,6 @@
 // The room: what light you read by, the wall, the board the books stand on.
 import { ICON, nameIt } from './icons.js';
-import { LIGHTS } from './lighting.js';
+import { DIM, LIGHTS } from './lighting.js';
 import { PLANK_STYLES } from './shelfdeco.js';
 import { WALLS } from './palette.js';
 import { themePalette } from './textures.js';
@@ -63,6 +63,15 @@ export class RoomUI {
       this.lightRows(true);
     });
 
+    $('lp-day').addEventListener('input', (e) => {
+      L().daylight = parseFloat(e.target.value);
+      fill(e.target);
+    });
+    $('lp-dark').addEventListener('click', () => {
+      L().dark = !L().dark;
+      this.syncLight(L());
+    });
+
     $('lp-wall').innerHTML = WALLS.map((w) => `<button type="button" class="dot" role="radio" data-wall="${w.key}" aria-label="${w.label}" title="${w.label}"></button>`).join('');
     $('lp-wall').addEventListener('click', (e) => {
       const b = e.target.closest('[data-wall]');
@@ -114,6 +123,8 @@ export class RoomUI {
     if (!anew && this.rowsFor === id) return;
     this.rowsFor = id;
     const box = $('lp-more');
+    // (no light on: the day's own; one that is has its brightness among its settings)
+    $('lp-day').innerHTML = id ? '' : slider({ k: 'day', min: DIM[0], max: DIM[1], step: 0.02, value: L.daylight, name: 'Daylight', from: 'dim', to: 'bright' });
     if (!id) {
       box.textContent = '';
       this.placePop();
@@ -170,6 +181,7 @@ export class RoomUI {
     nameIt(b, ['Light and room', L.room && LIGHTS[L.room].label, c && `candle, ${m} minutes left`].filter(Boolean).join(': '));
     if ($('light-pop').hidden) return;
     for (const t of $('lp-lights').children) t.setAttribute('aria-pressed', String(L.isOn(t.dataset.light)));
+    $('lp-dark').setAttribute('aria-pressed', String(L.dark));
     this.lightRows();
     this.syncTime();
   }

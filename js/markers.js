@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { makeSkin } from './binding.js';
+import { Numbers } from './text.js';
 
 // a strip of coloured paper: how wide, how far it sticks out and is stuck down, how far a tap raises it (cm)
 export const FLAG = { W: 0.95, H: 1.5, STUCK: 0.5, LIFT: 0.55 };
@@ -15,15 +16,19 @@ const PHI = 0.6180339887;
 /** Where along the head edge (0 gutter … 1 fore-edge) a leaf's flag sits: spread out, the same every time. */
 const slot = (k, off) => 0.3 + 0.58 * ((((k + 1) * PHI + off) % 1 + 1) % 1);
 
-/** The flags of a book, one per bookmarked spread: [{ key, kind, k (leaf), page, spread (to open), tone, front, u }]. */
+/** The flags of a book, one per bookmarked spread: [{ key, kind, k (leaf), page, label (the number printed
+ *  there), name (if you gave it one), spread (to open), tone, front, u }]. */
 export function flagsOf(meta) {
   const pages = meta.pages || 1;
   const leaves = Math.max(1, Math.ceil(pages / 2));
   const out = [];
+  const nums = new Numbers(meta);
+  const names = meta.flagNames || {};
   for (const s of meta.bookmarks || []) {
     if (!(s >= 0 && s <= leaves)) continue;
     const k = s < leaves ? s : leaves - 1;
-    out.push({ key: 'b' + s, kind: 'bookmark', k, page: Math.max(1, Math.min(pages, 2 * s)), spread: s, tone: TONES[0], front: s < leaves, u: slot(k, 0.5) });
+    const page = Math.max(1, Math.min(pages, 2 * s));
+    out.push({ key: 'b' + s, kind: 'bookmark', k, page, label: nums.name(page), name: names[s] || '', spread: s, tone: TONES[0], front: s < leaves, u: slot(k, 0.5) });
   }
   [...out].sort((a, b) => a.u - b.u).forEach((f, i) => (f.tone = TONES[i % TONES.length]));
   return out.sort((a, b) => a.k - b.k);

@@ -81,6 +81,7 @@ export const lightUniforms = {
   tBeam: { value: blankWhite }, // … or come through a window whose pattern it throws
   beamM: { value: new THREE.Matrix4() },
   beamOn: { value: 0 },
+  dusk: { value: 0 }, // 1: dark pages with light print
   tE: { value: null }, // the pages' own light: the room (rgb) and flame 0
   tK: { value: null }, // the window (rgb) and flame 1
   tV: { value: null }, // where it mostly comes from
@@ -307,6 +308,7 @@ uniform float wearK;
 uniform float soil;
 uniform float side;
 uniform vec3 leafTint;
+uniform float dusk;
 uniform float chart;
 uniform sampler2D tE;
 uniform sampler2D tK;
@@ -433,6 +435,28 @@ vec4 written(sampler2D map, vec2 uv, vec3 fibres, float pulp, float seen) {
   float soaked = a.a * (1.0 + 0.3 * edge + 0.15 * lay);
   return vec4(a.rgb, clamp(mix(lead, soaked, dye), 0.0, 1.0));
 }
+// The same page on dark paper: what was light is dark, what was dark light, each colour staying the colour it was.
+vec3 turned(vec3 c) {
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float up = pow(clamp((0.87 - l) / 0.8, 0.0, 1.0), 1.2);
+  vec3 hue = c - l;
+  hue *= 0.75 * smoothstep(0.05, 0.22, max(max(abs(hue.r), abs(hue.g)), abs(hue.b))); // (a colour, not a tone of the paper)
+  return vec3(0.0235, 0.0225, 0.021) + max(vec3(0.0), hue + up * vec3(0.63, 0.605, 0.55));
+}
+// The paper round uv, between the lines: a scan's is stained, yellowed and dark toward the spine, and none of that is print.
+// solid: how much this is a dark strip along the page's edge, as a scanner leaves it: that is no print either.
+vec3 ground(sampler2D map, vec2 uv, float gutter, out float solid) {
+  float lod = log2(max(1.0, 0.075 * float(textureSize(map, 0).y) / pageSize.y));
+  vec3 g = vec3(0.0);
+  for (float k = 0.0; k < 9.0; k++) {
+    float a = 2.4 * k;
+    vec3 t = textureLod(map, uv + 0.17 * sqrt(k) * vec2(cos(a), sin(a)) / pageSize, lod).rgb;
+    if (k < 0.5) solid = t.g / pagePaper.g;
+    g = max(g, t);
+  }
+  solid = smoothstep(0.5, 0.25, solid) * smoothstep(0.045, 0.02, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+  return max(g / pagePaper, vec3(mix(0.06, 0.34, smoothstep(0.03, 0.16, gutter))));
+}
 void main() {
 #ifdef AIR
   bool front = gl_FrontFacing;
@@ -492,7 +516,18 @@ void main() {
   ghostK *= 1.0 + 0.35 * pocketTile(chart + (front ? 1.0 : 0.0), vLc, 0.0).a * (1.0 - abs(vRest));
 #endif
   vec3 col = pg * mix(vec3(1.0), ghost, ghostK);
-  col *= mix(vec3(1.0), ink.rgb, ink.a);
+  if (dusk > 0.0) {
+    // (dark paper lets next to nothing through; a highlighter glows on it, under the print; a pen's ink turns light too)
+    float solid;
+    vec3 paper1 = front ? ground(mapFront, puv, vUv.x, solid) : ground(mapBack, puv, vUv.x, solid);
+    float behind = smoothstep(0.1, 0.7, dot(far, vec3(0.2126, 0.7152, 0.0722)));
+    vec3 night = turned(mix(min(vec3(1.0), pg / pagePaper / paper1), vec3(1.0), solid) * mix(1.0, behind, 0.2 * ghostK));
+    float dye = smoothstep(0.2, 0.38, dot(ink.rgb, vec3(0.2126, 0.7152, 0.0722)));
+    vec3 glow = night + 0.17 * ink.rgb * ink.rgb;
+    vec3 pen = turned(min(ink.rgb, vec3(1.0)));
+    night = mix(night, mix(pen, glow, dye), ink.a);
+    col = mix(col * mix(vec3(1.0), ink.rgb, ink.a), night, dusk);
+  } else col *= mix(vec3(1.0), ink.rgb, ink.a);
   vec3 sheet = paperTint * leafTint * pulp.a * (1.0 + (fibres.b - 0.5) * grainK);
   // a touch toned at the edges, as paper ages from the outside in
   float eD = min(1.0 - vUv.x, min(vUv.y, 1.0 - vUv.y));
@@ -560,7 +595,7 @@ void main() {
   // light on the far face comes through the sheet, past the print on both sides
   vec3 Eo = airLight(chart + (front ? 1.0 : 0.0), -n0, -n0) * (1.0 - wr);
   vec3 thru = sheet * pg * far * mix(vec3(1.0), ink.rgb, ink.a) * mix(1.0, thin, 0.3);
-  c += Eo * thru * transmit * (1.0 + laidK * (0.1 * laidT + 0.3 * chainT));
+  c += Eo * thru * transmit * (1.0 - 0.96 * dusk) * (1.0 + laidK * (0.1 * laidT + 0.3 * chainT));
 #else
   vec3 E = restLight(side, V, open);
   float rel = clamp(dot(n, V) / max(0.08, dot(n0, V)), 0.4, 1.7);
@@ -600,6 +635,7 @@ export function makeEdgeMaterial({ map, color = '#dcd9d0' }) {
       /* glsl */ `
 uniform sampler2D map;
 uniform vec3 color;
+uniform float dusk;
 uniform float gilt;
 uniform vec3 eye;
 uniform mat3 toWorld;
@@ -629,7 +665,7 @@ void main() {
   // (light goes in between the leaves and less comes out again: even turned full to the window an edge is darker than a page)
   float full = dot(e, vec3(0.33, 0.5, 0.17));
   if (full > 0.76) e *= (0.76 + 0.4 * (full - 0.76)) / full;
-  vec3 c = color * l * e;
+  vec3 c = color * l * e * mix(1.0, 0.085, dusk);
   if (gilt > 0.0) {
     // gold leaf over the cut edges, burnished: a mirror in which every section and every leaf lies a little
     // differently, so that the room and a flame show in it as streaks
@@ -659,6 +695,7 @@ export function makeClothMaterial({ color, end = '#d9d2c1' }) {
       /* glsl */ `
 uniform vec3 color;
 uniform vec3 endColor;
+uniform float dusk;
 uniform sampler2D skin;
 uniform float tile;
 void main() {
@@ -672,7 +709,7 @@ void main() {
   float inn = min(vCloth.z, vCloth.w) + 0.02 * (folioNoise(vCloth.xy * 0.9) - 0.5);
   float e = smoothstep(0.29, 0.29 + max(0.008, fwidth(inn)), inn);
   float lip = 1.0 - 0.3 * smoothstep(0.24, 0.29, inn) * (1.0 - e);
-  c = mix(c * lip, endColor * (0.96 + 0.08 * folioNoise(vCloth.xy * 9.0)), e);
+  c = mix(c * lip, endColor * mix(1.0, 0.1, dusk) * (0.96 + 0.08 * folioNoise(vCloth.xy * 9.0)), e);
   gl_FragColor = vec4(folioOut(c * litE()), 1.0);
 }`,
       { color: { value: new THREE.Color(color) }, endColor: { value: new THREE.Color(end) }, skin: { value: dark }, tile: { value: 1 } },

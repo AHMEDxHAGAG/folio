@@ -53,7 +53,11 @@ export class InkUI {
     pop.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      const { color, grade, tip, reset } = b.dataset;
+      const { color, grade, tip, reset, lines } = b.dataset;
+      if (lines) {
+        inkSettings.set(this.inkTool, 'lines', inkSettings.get(this.inkTool).lines === false);
+        this.buildInkPop();
+      }
       if (color) inkSettings.set(this.inkTool, 'color', color);
       if (grade) inkSettings.set('pencil', 'grade', grade);
       if (tip) inkSettings.set(this.inkTool, 'tip', tip);
@@ -172,7 +176,7 @@ export class InkUI {
       kind !== 'eraser' ? slider({ k: 'pressure', min: 0, max: 1, step: 0.05, value: st.pressure, name: 'How much it follows your pressure', from: 'press' }) : '',
       kind !== 'eraser' ? slider({ k: 'smooth', min: 0, max: 1, step: 0.05, value: st.smooth, name: 'Steadiness', from: 'steady' }) : '',
       kind === 'marker'
-        ? `<div class="line"><div class="seg" role="radiogroup" aria-label="Tip" style="width:112px"><button type="button" role="radio" data-tip="chisel" aria-label="Chisel tip" title="Chisel tip">${ICON.chisel}</button><button type="button" role="radio" data-tip="round" aria-label="Round tip" title="Round tip">${ICON.round}</button></div></div>`
+        ? `<div class="line"><div class="seg" role="radiogroup" aria-label="Tip" style="width:112px"><button type="button" role="radio" data-tip="chisel" aria-label="Chisel tip" title="Chisel tip">${ICON.chisel}</button><button type="button" role="radio" data-tip="round" aria-label="Round tip" title="Round tip">${ICON.round}</button></div><button type="button" class="ib toggle" data-lines="1" aria-pressed="${st.lines !== false}" aria-label="Keep to the lines of text" title="Keep to the lines of text">${ICON.lines}</button></div>`
         : '',
     ].join('');
     choose(pop, 'tip', st.tip);

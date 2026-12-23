@@ -1,5 +1,6 @@
 // The interface over the room: the bar, the tray under an open book, what opens from them, and messages. Its parts: light and room (ui-room.js), arranging and adding (ui-shelf.js), the tools (ui-ink.js), the
-// panel with every book, one book, a shelf or the settings (ui-panel.js). Its pictures: ui-pictures.js.
+// panel with every book, one book, a shelf or the settings (ui-panel.js), an open book's search, contents and notes
+// (ui-book.js). Its pictures: ui-pictures.js.
 
 import { ICON, setIcon, nameIt } from './icons.js';
 import { clamp } from './anim.js';
@@ -8,6 +9,7 @@ import { RoomUI } from './ui-room.js';
 import { ShelfUI } from './ui-shelf.js';
 import { InkUI } from './ui-ink.js';
 import { PanelUI } from './ui-panel.js';
+import { BookUI } from './ui-book.js';
 
 // what opens from a button, and that button
 const POPS = { 'add-menu': 'add-btn', 'arrange-pop': 'sort-btn', 'light-pop': 'light-btn', goto: 'rb-pages', 'ink-pop': null };
@@ -26,6 +28,7 @@ export class UI {
     this.initRoom();
     this.initInk();
     this.initPanel();
+    this.initBook();
   }
 
   bind() {
@@ -37,10 +40,11 @@ export class UI {
     on('rb-bookmark', () => r().toggleBookmark());
     on('rb-back', () => r().returnToFinger());
     on('rb-undo', () => r().undo());
+    on('rb-redo', () => r().undo(true));
     on('rb-mag', () => this.app.toggleMagnifier());
     on('rb-pages', () => this.toggleGoto());
     on('bar-name', () => {
-      if (this.app.reader.isOpen) this.openDetails(this.app.currentMeta());
+      if (this.app.reader.isOpen) this.openBook();
       else this.openShelfPanel(this.app.shelf.rows[this.app.shelf.r]);
     });
     on('flag-tip', () => this.flagTipGo && this.flagTipGo());
@@ -49,24 +53,40 @@ export class UI {
     const range = $('goto-range');
     const num = $('goto-num');
     const go = () => {
-      const p = parseInt(num.value, 10);
       this.toggleGoto(false);
-      if (Number.isFinite(p)) r().goToPage(p);
+      r().goToPage(+range.value);
     };
     range.addEventListener('input', () => {
-      num.value = range.value;
+      num.value = r().pageName(+range.value);
       fill(range);
     });
     num.addEventListener('input', () => {
-      range.value = num.value;
+      const p = num.value.trim() && r().nums.page(num.value, +range.value);
+      if (!p) return;
+      range.value = p;
       fill(range);
+    });
+    // a tap on the number empties it for a new one (the old one stays in grey, and comes back if none is typed)
+    num.addEventListener('focus', () => {
+      num.placeholder = num.value;
+      num.value = '';
+    });
+    num.addEventListener('blur', () => (num.value ||= num.placeholder));
+    // what is printed on this page, where Folio couldn't tell: from here on the pages are called by that
+    const own = $('goto-own');
+    typing(own);
+    own.addEventListener('change', () => {
+      const v = parseInt(own.value, 10);
+      r().numberPage(+range.value, Number.isFinite(v) ? v : null);
+      this.syncGoto();
     });
     range.addEventListener('change', go);
     typing(num, go);
     range.addEventListener('keydown', (e) => e.key !== 'Escape' && e.stopPropagation());
 
-    // the bars stay while the mouse is on them
+    // the bars stay while the mouse is on them, or a finger holds a button
     for (const el of [$('bar'), $('tray')]) {
+      el.addEventListener('pointerdown', () => this.reading && this.pokeChrome());
       el.addEventListener('pointerover', (e) => {
         if (e.pointerType === 'mouse') this.chromeHover = true;
       });
@@ -146,11 +166,14 @@ export class UI {
     const name = m ? m.title : this.reading ? '' : this.shelfName;
     $('bar-name').textContent = name || '';
     $('bar-name').hidden = !name;
+    this.syncFinder();
+    nameIt($('now-btn'), this.reading ? 'Contents and notes' : 'All books');
+    nameIt($('find-btn'), this.reading ? 'Search in this book' : 'Search your books');
   }
 
   setCount(n) {
     $('empty').hidden = n > 0;
-    for (const id of ['details-btn', 'now-btn', 'sort-btn']) $(id).disabled = n === 0;
+    for (const id of ['details-btn', 'now-btn', 'find-btn', 'sort-btn']) $(id).disabled = n === 0;
   }
 
   setTheme(theme) {
@@ -218,13 +241,15 @@ export class UI {
   updateReaderBar(s) {
     this.barState = s;
     const { left, right } = s;
-    $('rb-left').textContent = left ?? right ?? '';
-    $('rb-right').textContent = left && right ? right : '';
+    const name = (n) => (n ? this.app.reader.pageName(n) : '');
+    $('rb-left').textContent = name(left ?? right);
+    $('rb-right').textContent = left && right ? name(right) : '';
     $('rb-pages').querySelector('i').hidden = !(left && right);
     $('rb-bookmark').setAttribute('aria-pressed', String(s.bookmarked));
     $('rb-prev').disabled = !s.canPrev;
     $('rb-next').disabled = !s.canNext;
     $('rb-undo').disabled = !s.undo;
+    $('rb-redo').hidden = !s.redo;
     this.syncTools(s.tool);
     if (this.popped && this.popped.id === 'goto') this.syncGoto();
   }
@@ -252,12 +277,15 @@ export class UI {
     const s = this.barState;
     if (!s) return;
     const at = s.right || s.left || 1;
-    for (const el of [$('goto-range'), $('goto-num')]) {
-      el.max = s.pages;
-      el.value = at;
-    }
+    const num = $('goto-num');
+    const name = (n) => this.app.reader.pageName(n);
+    $('goto-range').max = s.pages;
+    $('goto-range').value = at;
+    if (document.activeElement === num) num.placeholder = name(at); // (a number is being typed)
+    else num.value = name(at);
     fill($('goto-range'));
-    $('goto-of').textContent = `/ ${s.pages}`;
+    $('goto-of').textContent = `/ ${name(s.pages)}`;
+    if (document.activeElement !== $('goto-own')) $('goto-own').value = /^\(/.test(name(at)) ? '' : name(at);
     const flags = (this.app.reader.meta && this.app.reader.meta.bookmarks) || [];
     $('goto-flags').innerHTML = flags.map((k) => `<i style="left:${((100 * Math.max(0, 2 * k - 1)) / Math.max(1, s.pages - 1)).toFixed(2)}%"></i>`).join('');
   }
@@ -265,8 +293,8 @@ export class UI {
   // ------------------------------------------------------------------ a raised flag's label
   showFlagTip(flag, go) {
     const t = $('flag-tip');
-    t.innerHTML = `${flag.page}${ICON.right}`;
-    nameIt(t, `Go to page ${flag.page}`);
+    t.innerHTML = `${flag.name ? `${esc(flag.name)}<span class="n">${esc(flag.label)}</span>` : esc(flag.label)}${ICON.right}`;
+    nameIt(t, `Go to page ${flag.label}`);
     this.flagTipGo = go;
     t.hidden = false;
     t.classList.remove('on');
@@ -291,6 +319,7 @@ export class UI {
   /** A few words at the foot of the screen; `done` (0 … 1): how far along something is. */
   toast(msg, ms = 2200, done = null) {
     const t = $('toast');
+    this.taken && this.taken(false);
     t.firstElementChild.textContent = msg;
     t.style.setProperty('--p', done == null ? 0 : clamp(done, 0, 1).toFixed(3));
     t.classList.add('on');
@@ -298,12 +327,40 @@ export class UI {
     this.toastT = setTimeout(() => t.classList.remove('on'), ms);
   }
 
+  hideToast() {
+    clearTimeout(this.toastT);
+    this.taken && this.taken(false);
+    $('toast').classList.remove('on');
+  }
+
+  /** A file that is ready and waits for a tap. → true once it's tapped, false if something else was said since. */
+  offer(name) {
+    this.toast(name, 300000);
+    const t = $('toast');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn';
+    b.textContent = 'Save';
+    t.append(b);
+    t.classList.add('offer');
+    return new Promise((done) => {
+      this.taken = (yes) => {
+        this.taken = null;
+        b.remove();
+        t.classList.remove('offer');
+        done(yes);
+        if (yes) this.hideToast();
+      };
+      b.addEventListener('click', () => this.taken && this.taken(true));
+    });
+  }
+
   nudge(which) {
     this.toast(which === 'end' ? 'The end' : 'Front cover', 1400);
   }
 }
 
-for (const part of [ShelfUI, RoomUI, InkUI, PanelUI]) {
+for (const part of [ShelfUI, RoomUI, InkUI, PanelUI, BookUI]) {
   const props = Object.getOwnPropertyDescriptors(part.prototype);
   delete props.constructor;
   Object.defineProperties(UI.prototype, props);

@@ -140,11 +140,10 @@ export class ReaderFit {
   }
 
 
-  /** `still`: as it lies, without the zoom's levelling. */
-  readPose(out, still = false) {
+  /** How it lies, seen at zoom z (1: without the zoom's levelling). */
+  readPose(out, z = this.zoom) {
     const fit = this.readFit();
     const d = this.d;
-    const z = still ? 1 : this.zoom;
     // flatten the tilt when zoomed in so text is not foreshortened
     const pitch = lerp(READ_PITCH, -5 * DEG, smoothstep(1.02, 1.7, z));
     out.quat.setFromEuler(_e.set(pitch, 0, 0, 'YXZ'));

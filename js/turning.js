@@ -11,6 +11,7 @@ import { Leaf } from './leaf.js';
 
 const TURN = 0.82; // s: a page turned by a tap
 const MOST = 4; // leaves in the air at once from quick taps or swipes
+const APART = 0.055; // s: a leaf sets off this long after the one before, or the two would lie in one another
 
 // Corner peel: where you take hold of a leaf decides how it lifts.
 //  - The fold tilts with the grab's height: square to the page at mid-height, 31.5° at a corner, and further with
@@ -217,11 +218,12 @@ export class Turning {
     return f.mode === 'auto' || f.mode === 'fan' || (f.mode === 'settle' && f.goal === (f.dir > 0 ? 1 : 0));
   }
 
+  /** On by a page (reader-view.js: with one page in view, that may be the other of the two). */
   next() {
-    return this.turnOne(+1);
+    return this.step(+1);
   }
   prev() {
-    return this.turnOne(-1);
+    return this.step(-1);
   }
 
   turnOne(dir) {
@@ -234,8 +236,12 @@ export class Turning {
       if (end) this.app.ui.nudge(dir > 0 ? 'end' : 'start');
       return false;
     }
+    this.dropPicked();
+    const before = this.flights[n - 1];
+    const age = before && before.mode === 'auto' ? Math.min(0, before.age - APART) : 0;
     // a light leaf floats down a little longer, a heavy one falls sooner
-    this.flights.push(this.flight(k, dir, 'auto', { dur: TURN * clamp(1 + 0.12 * (this.phys.airy - 1), 0.88, 1.2), curl: uncurled(-0.3, 0.6) }));
+    this.flights.push(this.flight(k, dir, 'auto', { age, dur: TURN * clamp(1 + 0.12 * (this.phys.airy - 1), 0.88, 1.2), curl: uncurled(-0.3, 0.6) }));
+    this.turning(this.flights[n]);
     this.app.ui.restChrome(); // reading on: the bars step aside
     this.app.lighting.gust(dir, 0.8);
     this.prefetchSpread(dir > 0 ? k + 1 : k, 1);
@@ -265,6 +271,7 @@ export class Turning {
     const count = Math.abs(s1 - s0);
     const dir = Math.sign(s1 - s0);
     if (!count) return;
+    this.dropPicked();
     this.lifted = null;
     this.prefetchSpread(s1, 0);
     this.app.lighting.gust(dir, 1.15);
@@ -534,7 +541,9 @@ export class Turning {
       reachR: (fromSwipe ? 1 : Math.max(0.6, gu)) * Wp * 0.98,
     });
     this.peelFlight(fl, 0);
+    this.dropPicked();
     this.flights.push(fl);
+    if (this.solo) this.riding = fl; // (the view goes with it)
     this.lifted = null;
     h.target = h.amount = 0;
     this.prefetchSpread(dir > 0 ? this.s + 1 : this.s - 1, 1);
@@ -560,13 +569,24 @@ export class Turning {
     const fl = this.flights.find((f) => f.mode === 'drag');
     if (!fl) return;
     const flick = -vx * fl.dir; // the way it's turning
-    const over = fl.dir > 0 ? fl.t : 1 - fl.t;
-    const complete = !cancel && (over > 0.42 || flick > 450) && flick > -450;
+    const over = fl.dir > 0 ? fl.t : 1 - fl.t; // (with one page in view, a finger has less than half the way to go)
+    const complete = !cancel && (over > (this.solo ? 0.3 : 0.42) || flick > 450) && flick > -450;
     fl.mode = 'settle';
     fl.goal = complete === fl.dir > 0 ? 1 : 0;
+    if (complete) this.turning(fl);
     if (complete) this.app.lighting.gust(fl.dir, 0.55 + Math.min(0.6, Math.abs(flick) / 2500));
     // carry some of the hand's speed into the fall
     fl.tv.v += clamp(-vx / 2500, -1.5, 1.5);
+    this.app.invalidate();
+  }
+
+  /** A leaf that has only just begun to turn by itself lies down again. */
+  layBack(fl) {
+    fl.mode = 'settle';
+    fl.goal = fl.dir > 0 ? 0 : 1;
+    fl.from = null;
+    fl.brake = false;
+    this.returning(fl);
     this.app.invalidate();
   }
 
@@ -684,6 +704,7 @@ export class Turning {
       from: null,
     });
     g.mode = 'turn';
+    if (this.solo) this.riding = fl;
     this.app.invalidate();
   }
 }

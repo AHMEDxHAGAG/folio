@@ -15,6 +15,7 @@ import { makeLight } from './lights.js';
 import { DAY, roomLight } from './roomlight.js';
 import { roomUniforms } from './room.js';
 import { Beams } from './beams.js';
+import { lightUniforms } from './bookmats.js';
 
 // ------------------------------------------------------------------ the lights on offer
 // settings: [min, max, default]. Only the candle has a timer; the rest switch on and off.
@@ -40,9 +41,10 @@ function defaults() {
     s[id].brightness = L.brightness[2];
     if (L.liveliness) s[id].liveliness = L.liveliness[2];
   }
-  return { choice: 'candle', room: null, settings: s };
+  return { choice: 'candle', room: null, day: 1, dark: false, settings: s };
 }
 
+export const DIM = [0.2, 1]; // how far the day can be turned down when no light is on
 export const BEAM = 66; // a window's patch of light (cm)
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
@@ -75,6 +77,8 @@ export class Lighting {
       if (saved) {
         if (LIGHTS[saved.choice]) d.choice = saved.choice;
         if (LIGHTS[saved.room] && !LIGHTS[saved.room].timer) d.room = saved.room;
+        if (saved.day >= DIM[0] && saved.day <= DIM[1]) d.day = saved.day;
+        d.dark = !!saved.dark;
         for (const id in d.settings) Object.assign(d.settings[id], (saved.settings || {})[id] || {});
       }
     } catch {
@@ -92,6 +96,7 @@ export class Lighting {
 
   /** At start-up: the room light that was on last time comes back on. */
   restore() {
+    this.dayMoved = this.store.day < 1;
     if (!this.store.room) return;
     this.stand(this.source(this.store.room));
     this.source(this.store.room).start(Infinity);
@@ -106,6 +111,25 @@ export class Lighting {
   }
   settings(id = this.choice) {
     return this.store.settings[id];
+  }
+  /** Without a light on: how much of the day is let in. */
+  get daylight() {
+    return this.store.day;
+  }
+  set daylight(v) {
+    this.store.day = clamp(v, ...DIM);
+    this.save();
+    this.dayMoved = true;
+    this.app.invalidate();
+  }
+  /** Dark pages with light print, in an open book. */
+  get dark() {
+    return this.store.dark;
+  }
+  set dark(on) {
+    this.store.dark = !!on;
+    this.save();
+    this.app.invalidate();
   }
   setChoice(id) {
     if (!LIGHTS[id]) return;
@@ -231,8 +255,17 @@ export class Lighting {
     let fps = 0;
     for (const s of lit) if (s.update(dt)) fps = Math.max(fps, s.fps);
     if (this.at !== goal) fps = 30;
+    // the pages turn dark as the book opens, and back as it closes
+    const dusk = this.store.dark ? smoothstep(0.35, 0.9, this.at) : 0;
+    const D = lightUniforms.dusk;
+    if (Math.abs(D.value - dusk) > 0.002) {
+      D.value += (dusk - D.value) * Math.min(1, dt * 9);
+      if (Math.abs(D.value - dusk) <= 0.002) D.value = dusk;
+      fps = 60;
+    }
     const on = this.active;
-    if (on.length || this.lastOn) {
+    if (on.length || this.lastOn || this.dayMoved) {
+      this.dayMoved = false;
       this.place(on);
       this.share(on);
     }
@@ -310,7 +343,9 @@ export class Lighting {
     // by a lamp it is night outside; a candle at a window by day doesn't make it so
     let sun = 0;
     for (const s of lit) if (s.day) sun = Math.max(sun, s.dim);
-    let day = 1;
+    let lamp = 0;
+    for (const s of lit) lamp = Math.max(lamp, s.dim);
+    let day = lerp(Math.pow(this.store.day, 1.6), 1, Math.min(1, lamp));
     const e = this.evening.setRGB(0, 0, 0);
     let r = 1;
     let g = 1;

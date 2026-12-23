@@ -149,7 +149,7 @@ export class BlockShape {
    * over onto the right). Returns true when the shape changed.
    */
   solve(hL, hR, open = 1) {
-    const key = `${hL.toFixed(4)}|${hR.toFixed(4)}|${open.toFixed(4)}`;
+    const key = `${hL.toFixed(4)}|${hR.toFixed(4)}|${open.toFixed(4)}|${this.d.dive ?? 1}`;
     if (key === this.key) return false;
     this.key = key;
     this.hL = hL;
@@ -170,8 +170,8 @@ export class BlockShape {
     const hi = Math.max(hL, hR);
     const lo = Math.min(hL, hR);
     const lop = smoothstep(0.25, 1, Math.abs(q));
-    const depth = lerp(0.42 * hi + 0.1, 0.3 * hi + 0.12, lop); // how far the page dives into the gutter
-    const zg = Math.max(0.02, hi - Math.min(depth, 0.95) + 0.02);
+    const depth = Math.min(0.95, lerp(0.42 * hi + 0.1, 0.3 * hi + 0.12, lop)) * (this.d.dive ?? 1); // how far the page dives into the gutter
+    const zg = Math.max(0.02, hi - depth + 0.02);
     for (let sd = 0; sd < 2; sd++) {
       const h = sd ? hL : hR;
       const thick = h >= hi - 1e-6;
