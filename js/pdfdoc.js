@@ -361,10 +361,7 @@ export async function samplePages(doc, from = 1) {
 /** Which way a book's pageTone was measured (meta.toneV): before 2, on its first leaves. */
 export const TONE_V = 2;
 
-// ---------------------------------------------------------------------------------------------
-// Colour analysis of the cover
-
-function rgbToHsl(r, g, b) {
+export function rgbToHsl(r, g, b) {
   r /= 255;
   g /= 255;
   b /= 255;
@@ -382,73 +379,6 @@ function rgbToHsl(r, g, b) {
     h /= 6;
   }
   return [h, s, l];
-}
-
-/**
- * Decide whether page 1 is a designed cover (full-bleed colour/imagery) or a plain title page,
- * and pick colours for the cloth binding.
- */
-export function analyseCover(canvas) {
-  const w = 48;
-  const h = Math.max(8, Math.round((canvas.height / canvas.width) * w));
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(canvas, 0, 0, w, h);
-  const { data } = ctx.getImageData(0, 0, w, h);
-  let inked = 0;
-  let satSum = 0;
-  const buckets = new Map();
-  let edge = [0, 0, 0, 0];
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      const [hh, s, l] = rgbToHsl(r, g, b);
-      satSum += s;
-      if (l < 0.86 || s > 0.25) inked++;
-      if (x < 4) {
-        edge[0] += r;
-        edge[1] += g;
-        edge[2] += b;
-        edge[3]++;
-      }
-      // coarse colour buckets for a dominant colour
-      const key = `${Math.round(r / 32)},${Math.round(g / 32)},${Math.round(b / 32)}`;
-      const bk = buckets.get(key) || { n: 0, r: 0, g: 0, b: 0, s: 0 };
-      bk.n++;
-      bk.r += r;
-      bk.g += g;
-      bk.b += b;
-      bk.s += s;
-      buckets.set(key, bk);
-    }
-  }
-  const total = w * h;
-  const inkFrac = inked / total;
-  const meanSat = satSum / total;
-  const designed = inkFrac > 0.5 || (meanSat > 0.2 && inkFrac > 0.3);
-  // dominant non-white bucket, weighted by saturation so a coloured block beats grey text
-  let best = null;
-  let bestScore = -1;
-  for (const bk of buckets.values()) {
-    const r = bk.r / bk.n;
-    const g = bk.g / bk.n;
-    const b = bk.b / bk.n;
-    const [, s, l] = rgbToHsl(r, g, b);
-    if (l > 0.9) continue;
-    const score = bk.n * (0.35 + s);
-    if (score > bestScore) {
-      bestScore = score;
-      best = [r, g, b];
-    }
-  }
-  const edgeColor = edge[3] ? [edge[0] / edge[3], edge[1] / edge[3], edge[2] / edge[3]] : best;
-  const hex = (rgb) => (rgb ? '#' + rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('') : null);
-  return { designed, inkFrac, meanSat, dominant: hex(best), edge: hex(edgeColor) };
 }
 
 export async function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.86) {

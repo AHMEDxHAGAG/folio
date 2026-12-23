@@ -17,12 +17,10 @@ import * as store from './store.js';
 import { makeBackup, openBackup, restoreBackup } from './backup.js';
 import { importFiles, exportAnnotated, folderShelves, filesFromDrop } from './library.js';
 import { fromFor, fromOf, relay } from './leaves.js';
-import { openPdf, samplePages, TONE_V } from './pdfdoc.js';
-import { coverCut } from './text.js';
+import { openPdf, renderPageToCanvas, samplePages, TONE_V } from './pdfdoc.js';
+import { COVER_V, coverCut, judgeCover } from './cover.js';
 import { GROUPS, ORDERS, layout as arrangeLayout, sortBooks, loadShelves, saveShelves, reconcileShelves, newShelfId, seedManualOrder, orderBetween } from './arrange.js';
-import {
-  luminance,
-} from './textures.js';
+import { chooseLook, hexToRgb, luminance } from './textures.js';
 import { PaperMaps } from './papermaps.js';
 import { reliefOf, resolvePaper, loadLibraryPaper, saveLibraryPaper, loadLivingWear, saveLivingWear } from './paper.js';
 import { clamp, lerp } from './anim.js';
@@ -30,6 +28,8 @@ import { clamp, lerp } from './anim.js';
 const DEG = Math.PI / 180;
 const FOV = 18;
 
+/** Two colours the same but for rounding? */
+const near = (a, b) => hexToRgb(a).every((v, i) => Math.abs(v - hexToRgb(b)[i]) <= 8);
 
 function pref(key, fallback) {
   try {
@@ -300,26 +300,29 @@ class App {
       for (;;) {
         await wait(1200);
         while (this.reader.active) await wait(2500);
-        const uncut = (x) => x.cut == null && fromFor(x) > 1; // (its cover is outside: what comes behind it?)
-        const m = this.metas.find((x) => (!x.pageTone || x.inner == null || uncut(x)) && !tried.has(x.id));
+        // (page 1 is outside: is it a cover, and what comes behind it?)
+        const unsure = (x) => x.look && x.look.coverMode === 'image' && x.pages > 1 && (x.cut == null || x.coverV !== COVER_V);
+        // (the books you are reading first)
+        const m = this.metas
+          .filter((x) => (!x.pageTone || x.inner == null || unsure(x)) && !tried.has(x.id))
+          .sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0))[0];
         if (!m) break;
         tried.add(m.id);
         const blob = await store.getFile(m.id).catch(() => null);
-        if (!blob || blob.size > 150e6) continue;
+        if (!blob) continue;
+        if (blob.size > 150e6) {
+          if (unsure(m) && m.pageTone) await this.judge(m, null).catch((err) => console.warn('cover', m.title, err));
+          continue;
+        }
         let doc = null;
         try {
           doc = await openPdf(await blob.arrayBuffer());
-          const cut = uncut(m) ? await coverCut(doc) : null;
-          const { tone, inner } = await samplePages(doc, cut || fromOf(m));
+          if (unsure(m)) await this.judge(m, doc);
+          if (m.pageTone && m.inner != null) continue;
+          const { tone, inner } = await samplePages(doc, fromOf(m));
           // the library may have been reloaded meanwhile: write to the book as it is now
           const cur = this.metas.find((x) => x.id === m.id);
           if (!cur) continue;
-          const r = this.reader;
-          if (cut) {
-            cur.cut ??= cut;
-            if (r.isOpen && r.meta.id === cur.id) r.meta.cut = cur.cut; // (its pages stay where they are while you read)
-            else await this.lay(cur);
-          }
           cur.inner ??= inner;
           const toned = !tone || cur.pageTone;
           if (!toned) {
@@ -343,6 +346,48 @@ class App {
       }
     } finally {
       this.toneBusy = false;
+    }
+  }
+
+  /**
+   * Page 1 is on the outside of this book: is that right (cover.js)? If it only got there by its colour, as it did before
+   * COVER_V 2, it comes back inside and the book gets a cloth like any other; what you chose yourself stays. A page of print
+   * is inside either way. `doc` is null for a very large file: its cover's picture and its paper's colour have to do.
+   */
+  async judge(meta, doc) {
+    let canvas;
+    if (doc) {
+      const { width, height } = (await doc.getPage(1)).getViewport({ scale: 1 });
+      canvas = await renderPageToCanvas(doc, 1, 1024, Math.round((1024 * height) / width));
+    } else {
+      const pic = await createImageBitmap(await store.getCover(meta.id));
+      canvas = document.createElement('canvas');
+      canvas.width = pic.width;
+      canvas.height = pic.height;
+      canvas.getContext('2d').drawImage(pic, 0, 0);
+      pic.close();
+    }
+    const v = await judgeCover(canvas, doc, meta.pageTone);
+    canvas.width = canvas.height = 1;
+    const cut = v.text ? 1 : meta.cut ?? (doc ? await coverCut(doc) : undefined);
+    const cur = this.metas.find((x) => x.id === meta.id); // (the library may have been reloaded meanwhile)
+    const r = this.reader;
+    if (!cur || !cur.look || cur.look.coverMode !== 'image') return;
+    if (r.isOpen && r.meta.id === cur.id) {
+      this.toneTried.delete(cur.id); // (its pages stay where they are while you read: again when it is shut)
+      return;
+    }
+    const wrong = cur.coverV !== COVER_V && v.filled && !v.designed;
+    if (cur.cut !== 1) cur.cut = cut;
+    cur.coverV = COVER_V;
+    if (wrong) {
+      const was = chooseLook(cur.id, cur.title, { ...v, designed: true });
+      const { cloth, ink, accent, coverMode } = chooseLook(cur.id, cur.title, v);
+      // (a cloth of your own choice stays)
+      this.setLook(cur, near(cur.look.cloth, was.cloth) ? { cloth, ink, accent, coverMode } : { coverMode });
+    } else {
+      await this.lay(cur);
+      await store.putBook(cur);
     }
   }
 
@@ -765,7 +810,11 @@ class App {
     meta.look = look;
     const e = this.shelf.all.get(meta.id);
     if (e) e.look = look;
-    if (patch.coverMode) this.recover(meta);
+    if (patch.coverMode) {
+      if (meta.coverV !== COVER_V && meta.cut !== 1) delete meta.cut; // (a page of print, perhaps: to be looked at)
+      meta.coverV = COVER_V;
+      this.recover(meta);
+    }
     this.updateMeta(meta, { retexture: true });
     if (this.theme === 'color') this.setTheme(look);
   }

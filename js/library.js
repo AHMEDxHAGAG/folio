@@ -1,12 +1,12 @@
 // Import PDFs into the library and export them back out with annotations flattened in.
 
-import { openPdf, readMeta, readOutline, renderPageToCanvas, analyseCover, canvasToBlob } from './pdfdoc.js';
+import { openPdf, readMeta, readOutline, renderPageToCanvas, canvasToBlob } from './pdfdoc.js';
 import { chooseLook } from './textures.js';
 import { bookDims } from './book3d.js';
 import { strokePolygons, strokeLook } from './ink.js';
 import { fromFor } from './leaves.js';
 import * as store from './store.js';
-import { coverCut } from './text.js';
+import { COVER_V, coverCut, judgeCover } from './cover.js';
 
 function newId() {
   return 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -49,7 +49,7 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
       const outline = await readOutline(doc);
       const coverW = 1024;
       const cover = await renderPageToCanvas(doc, 1, coverW, Math.round(coverW / m.coverAspect));
-      const analysis = analyseCover(cover);
+      const analysis = await judgeCover(cover, doc);
       const coverBlob = await canvasToBlob(cover, 'image/jpeg', 0.86);
       cover.width = cover.height = 1;
       const id = newId();
@@ -71,12 +71,14 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
         outline: outline.slice(0, 400),
         fingerprint: fp,
         look,
+        coverV: COVER_V,
         shelf,
         shelfName,
         section: (shelf && sectionFor && sectionFor(file)) || null,
         ...(order != null ? { order: order + i } : {}),
       };
-      if (look.coverMode === 'image') meta.cut = await coverCut(doc).catch(() => undefined);
+      if (analysis.text) meta.cut = 1; // (should you want it on the outside, it is still there to read)
+      else if (look.coverMode === 'image') meta.cut = await coverCut(doc).catch(() => undefined);
       if (fromFor(meta) > 1) meta.from = fromFor(meta);
       await store.addBook(meta, new Blob([buf], { type: 'application/pdf' }), coverBlob);
       known.add(fp);
