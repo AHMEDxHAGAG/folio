@@ -6,10 +6,11 @@
 // hold) and carried along its row to a new place.
 
 import * as THREE from 'three';
-import { BookModel, bookDims, makeBookMaterials, restyleBookMaterials, SHELF_SCALE } from './book3d.js';
+import { ageBookMaterials, BookModel, bookDims, makeBookMaterials, restyleBookMaterials, SHELF_SCALE } from './book3d.js';
 import { makeSkin, setBindingArt } from './binding.js';
 import { GATES } from './roomlight.js';
 import { PAGE_EDGE } from './bookmats.js';
+import { seedOf } from './years.js';
 import { coverPicture, printedTexture } from './textures.js';
 import { coverArt, spineArt } from './stamping.js';
 import { makeLabel, makePlank, labelText, PLANK_T } from './shelfdeco.js';
@@ -219,6 +220,7 @@ export class Shelf {
     e.slot.add(e.model.group);
     for (const m of e.model.pickables()) m.userData.entry = e;
     e.marks = null;
+    this.syncPaper(e, pr);
     this.syncMarkers(e);
     app.invalidate();
   }
@@ -324,10 +326,14 @@ export class Shelf {
     this.syncMarkers(e);
   }
 
-  /** A book's page block in its paper's colours (toning and soil change them without a new model). */
+  /** What a book's paper, age and wear show of themselves on the shelf: its page block's colours, its binding's state. */
   syncPaper(e, pr = this.app.paperFor(e.meta)) {
     if (!e.mats) return;
     if (pr.edge !== 'gilt') e.mats.edge.color.copy(PAGE_EDGE).multiply(pr.edgeColor).multiplyScalar(1 / 0.74);
+    const seed = seedOf(e.meta);
+    if (pr.wear > 0 || pr.settings.age > 0) this.app.shared.paper.years.scuff();
+    ageBookMaterials(e.mats, pr, seed, e.d);
+    e.model.setHurt({ wear: pr.wear, seed });
     this.app.invalidate();
   }
 

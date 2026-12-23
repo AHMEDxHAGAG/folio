@@ -3,8 +3,8 @@
 // A paper is a type (book wove, bright offset, antique, laid, Bible, newsprint, coated): its own sheet, made fibre by
 // fibre (tools/textures/paper.py, papermaps.js), and its physical properties from mill data (docs/ANALYSIS.md §16–17).
 // The settings then move it anywhere: weight (20–300 gsm), surface (glass … very rough), sheen (matte … gloss), shade (brilliant
-// white … deep buff), and the book's condition: age (toning, foxing) and wear (finger soil, cockle, softer
-// leaves). A type's own values sit inside those ranges, where the real paper is; the ends are for anything else.
+// white … deep buff), and the book's condition: age and wear (what they leave on
+// leaves, page block and binding: years.js; a worn leaf is also softer). A type's own values sit inside those ranges, where the real paper is; the ends are for anything else.
 // Every book follows the library's paper unless it has its own (meta.paper). "Book wove" at its own values is
 // exactly the paper Folio always had.
 //
@@ -54,7 +54,6 @@ export const PAPER_ORDER = ['wove', 'bright', 'antique', 'laid', 'bible', 'news'
 export const GSM_RANGE = [20, 300];
 const WHITE = new THREE.Color('#f8f9fb'); // brilliant, a touch cool (optical brighteners)
 const IVORY = new THREE.Color('#c8ab7e'); // deep buff
-const AGED = new THREE.Color(0.97, 0.88, 0.7); // what toning multiplies the sheet by, at its strongest
 
 // ------------------------------------------------------------------ the library's paper
 const LS_KEY = 'folio.paper.v1';
@@ -169,8 +168,10 @@ export function resolvePaper(p, { scanTone = null, lived = 0 } = {}) {
   const scan = scanTone ? scanYellow(scanTone) : null;
   if (scan) tint.lerp(new THREE.Color('#f1f1ef'), 0.85);
   // age: groundwood tones early, rag late; every paper is fully browned at the slider's end
-  const tone = Math.pow(s.age, 1 + 1.5 * (1 - T.lignin)) * (scan ? 1 - scan.k : 1);
-  const toned = tint.clone().multiply(new THREE.Color(1, 1, 1).lerp(AGED, tone * 0.75));
+  const old = scan ? 1 - 0.6 * scan.k : 1;
+  const tone = Math.pow(s.age, 1 + 0.9 * (1 - T.lignin)) * old;
+  // (the whole sheet a little; what comes in from its edges is worked out for every leaf: years.js)
+  const toned = tint.clone().multiply(new THREE.Color(Math.exp(-0.03 * tone), Math.exp(-0.1 * tone), Math.exp(-0.29 * tone)));
   // the colour a page shows: the paper, times a scan's own paper (a born-digital page is white)
   const face = toned.clone();
   if (scan) face.multiply(new THREE.Color(scanTone));
@@ -198,20 +199,16 @@ export function resolvePaper(p, { scanTone = null, lived = 0 } = {}) {
     ink: T.ink.slice(4).map((v) => (scan ? v * (1 - scan.k) : v)),
     cockleK: T.cockle * (1 + 2.0 * wear + 0.4 * s.age), // handled pages go wavy
     roughness: anchored(s.sheen, T.sheen, 0.98, T.roughness, 0.15), // sheen: bone-dry matte … gloss
-    ageTone: tone, // the band of toning along the head, tail and fore-edge
-    foxK: Math.pow(s.age, 1.4 + (1 - T.lignin)), // spots: humidity and impurities, sooner in cheap pulp
-    soil: wear,
+    ageTone: tone, // how far it has browned (years.js)
+    foxK: Math.pow(s.age, 1.2 + 0.6 * (1 - T.lignin)) * old, // spots: damp and impurities, sooner in cheap pulp
     wear,
+    worn: Math.pow(wear, 0.45), // its binding (which shows it sooner than the leaves)
     laidK: T.laid || 0,
     deckle: T.deckle || 0,
     // the page block (stacks, and its edges on the shelf): its own grey-beige, carried along with the colour the
     // pages show, a scan's yellowed paper included (it stood on a white block before)
     block: new THREE.Color(BASE.block).multiply(ratio(face, BASE.tint)),
-    // the block's edges: the pages' colour, browned further with age (they get the most light and air) and
-    // greyed a little by hands
-    edgeColor: ratio(face, BASE.tint)
-      .multiply(new THREE.Color(1, 1, 1).lerp(new THREE.Color(0.86, 0.71, 0.5), Math.min(1, tone * 1.1)))
-      .multiplyScalar(1 - 0.14 * wear),
+    edgeColor: ratio(face, BASE.tint), // the block's edges: the pages' colour (browned and greyed further by years.js)
     edge: T.edge || 'plain',
     glossMottle: T.glossMottle || 0,
     // a scan's own paper (linear), divided out of what shows through from the other side
@@ -245,12 +242,7 @@ export function applyPaper(u, r, pageW, pageH) {
   u.inkK.value = r.inkK;
   u.printK.value.fromArray(r.print);
   u.inkBlack.value.fromArray(r.ink);
-  u.cockleK.value = r.cockleK;
-  u.ageTone.value = r.ageTone;
-  u.foxK.value = r.foxK;
-  u.wearK.value = r.wear;
   u.laidK.value = r.laidK;
-  u.deckleK.value = r.deckle;
   u.pageSize.value.set(pageW, pageH);
   u.pagePaper.value.copy(r.pagePaper);
   u.glossMottle.value = r.glossMottle;

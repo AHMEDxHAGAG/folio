@@ -20,7 +20,7 @@ export class Pages {
     const tf = front <= n ? this.pageTexture(front) : this.blankPaper;
     const tb = back <= n ? this.pageTexture(back) : this.blankPaper;
     leaf.setPages(tf, tb, front <= n ? this.ink.texture(front) : null, back <= n ? this.ink.texture(back) : null);
-    leaf.u.soil.value = this.soilFor(k);
+    this.ageLeaf(leaf);
   }
 
 
@@ -257,6 +257,7 @@ export class Pages {
     renderQueue.cancelWhere((j) => j.ahead || j.page < l - 4 || j.page > r + 4);
     clearTimeout(this._ahead);
     this._ahead = setTimeout(() => this.readAhead(), 1800);
+    this.ageAhead();
     this.requestPage(r, priority);
     this.requestPage(l, priority);
     // neighbours (what the next turn reveals)

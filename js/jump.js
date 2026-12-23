@@ -38,8 +38,9 @@ export class Jump {
     this.faces = [0, 1].map(() => ({ p: new Float64Array(NN * 3), n: new Float64Array(NN * 3), H: 0, W: 0, shade: 1 }));
   }
 
-  /** From shape a to shape b (the leaves between them, T thick, n of them, crossing in direction dir). flex: how supple. */
-  start(a, b, dir, T, n, flex = 1) {
+  /** From shape a to shape b (the leaves between them, T thick, n of them from `first` on, crossing in direction dir). flex: how supple. */
+  start(a, b, dir, T, n, flex = 1, first = 0) {
+    this.first = first;
     this.a = a;
     this.b = b;
     this.dir = dir;
@@ -188,7 +189,7 @@ export class Jump {
       for (let q = 0; q <= Q; q++)
         for (let i = 0; i < NC; i++) {
           this.at(q, i, e > 0 ? 1 : 0, out);
-          put(out[0], (e * Hp) / 2, out[1], 0, e, 0, STATIONS[i] * Wp, (q / Q) * leaves + 400, e > 0 ? 0 : 1);
+          put(out[0], (e * Hp) / 2, out[1], 0, e, 0, STATIONS[i] * Wp, this.first + this.dir * (q / Q) * leaves, e > 0 ? 0 : 1);
         }
     const a = [0, 0];
     const b = [0, 0];
@@ -209,7 +210,7 @@ export class Jump {
           nx = -nx;
           nz = -nz;
         }
-        put(out[0], (v - 0.5) * Hp, out[1], nx, 0, nz, v * Hp, (q / Q) * leaves + 900, 2);
+        put(out[0], (v - 0.5) * Hp, out[1], nx, 0, nz, v * Hp, this.first + this.dir * (q / Q) * leaves, 2);
       }
     this.edges.moved();
     this.edges.geometry.attributes.aE.needsUpdate = true;

@@ -7,6 +7,7 @@ import { ROWS } from './lightfield.js';
 import { LEAF_GLSL, SHADE_GLSL } from './airleaf.js';
 import { roomUniforms, ROOM_GLSL } from './room.js';
 import { FAR_CM, NEAR_CM } from './papermaps.js';
+import { CLEAN, LEAF_YEARS_GLSL, NOISE_GLSL, RUB_GLSL, scuffs, SCUFF_CM, YEARS_GLSL } from './years.js';
 import { LAMP_GLSL, PAST_RIMS_GLSL, roomLight } from './roomlight.js';
 
 // Day on a flat open page gives the paper exactly the tone it has always had in Folio.
@@ -14,19 +15,7 @@ const EXPO = 'vec3(1.081, 1.061, 1.056)';
 
 /** Shared by every book shader. */
 export const COMMON = /* glsl */ `
-// white noise without sin(): the sin-based hash turns into visible patterns on some mobile GPUs
-float folioHash(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-float folioNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = p - i;
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(folioHash(i), folioHash(i + vec2(1.0, 0.0)), f.x), mix(folioHash(i + vec2(0.0, 1.0)), folioHash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-// bright paper eases into white instead of clipping; in a coloured light it keeps its hue, all three going by the brightest
+${NOISE_GLSL}// bright paper eases into white instead of clipping; in a coloured light it keeps its hue, all three going by the brightest
 vec3 folioEase(vec3 c) {
   vec3 a = min(c, vec3(0.84)) + 0.16 * (1.0 - exp(-max(vec3(0.0), c - 0.84) / 0.16));
   float m = max(c.r, max(c.g, c.b));
@@ -191,8 +180,6 @@ export function paperUniforms(paper) {
     paper.u = {
       paperNear: { value: paper.near.texture }, // the fibres' relief (papermaps.js)
       paperFar: { value: paper.far.texture }, // the broader relief, how thick the pulp lies, flecks
-      paperCockle: { value: paper.cockle.texture }, // the sheet's slow waves
-      paperMarks: { value: paper.age.texture }, // foxing, grime, a ragged line
       paperTint: { value: new THREE.Color(0xe9e8e4) },
       paperRough: { value: 0.86 },
       pagePaper: { value: new THREE.Color(1, 1, 1) }, // a scan's own paper colour: what shows through is its ink, not that
@@ -208,13 +195,8 @@ export function paperUniforms(paper) {
       printK: { value: new THREE.Vector4(0.014, 0.6, 0.004, 0) },
       // … what its black gives back, how much of the pits it misses, how unevenly it lies, how much it shines
       inkBlack: { value: new THREE.Vector4(0.045, 0.2, 0.3, 0.3) },
-      cockleK: { value: 0.04 }, // slope of the sheet's slow waviness
       glossMottle: { value: 0 }, // coated paper: glossier on the coating's peaks, duller in its hollows
-      ageTone: { value: 0 }, // toning in from the head, tail and fore-edge
-      foxK: { value: 0 }, // foxing
       laidK: { value: 0 }, // laid and chain lines (laid paper)
-      deckleK: { value: 0 }, // a deckled (rough-cut) fore-edge
-      wearK: { value: 0 }, // the book's wear: outer corners rounded off, edges a little greyed by hands
     };
   return paper.u;
 }
@@ -227,7 +209,10 @@ export function leafUniforms() {
     inkFront: { value: clearInk },
     inkBack: { value: clearInk },
     paperSeed: { value: new THREE.Vector2() }, // every sheet is cut from a different part of the roll
-    soil: { value: 0 }, // finger soil on this leaf's outer corners (wear)
+    tStain: { value: CLEAN }, // what years and hands left on it (years.js) …
+    tBend: { value: CLEAN }, // … how it is waved, creased and frayed: a new one, only waved
+    bendAt: { value: new THREE.Vector4(1, 1, 0, 0) },
+    bendK: { value: 0 },
     side: { value: 0 }, // lying on the right (0, its front up) or on the left (1, its back up)
     chart: { value: 2 }, // in the air: where its light is kept (airleaf.js)
     leafTint: { value: new THREE.Color(1, 1, 1) }, // endpapers are another stock
@@ -244,7 +229,7 @@ export { blankWhite };
  *  - light through the sheet, filtered by both prints and the pulp's cloudiness;
  *  - the surface: fibres and tooth, simulated (tools/textures/paper.py) and a slow cockle, picked out by
  *    wherever the light really comes from;
- *  - age and use: toned edges, foxing, thumbed corners, laid lines, a deckle.
+ *  - what years and hands left on it, and its ragged or deckled edge (years.js); laid lines.
  * Everything lives on the paper and moves with it.
  */
 export function makePageMaterial(paper, u, air = false) {
@@ -283,8 +268,7 @@ uniform sampler2D inkFront;
 uniform sampler2D inkBack;
 uniform sampler2D paperNear;
 uniform sampler2D paperFar;
-uniform sampler2D paperCockle;
-uniform sampler2D paperMarks;
+${LEAF_YEARS_GLSL}
 uniform vec2 paperSeed;
 uniform vec3 paperTint;
 uniform vec3 pagePaper;
@@ -298,14 +282,8 @@ uniform float grainK;
 uniform float inkK;
 uniform vec4 printK;
 uniform vec4 inkBlack;
-uniform float cockleK;
 uniform float glossMottle;
-uniform float ageTone;
-uniform float foxK;
 uniform float laidK;
-uniform float deckleK;
-uniform float wearK;
-uniform float soil;
 uniform float side;
 uniform vec3 leafTint;
 uniform float dusk;
@@ -322,6 +300,7 @@ uniform vec3 keyE;
 uniform vec3 eye;
 uniform mat3 toWorld;
 ${COMMON}
+${YEARS_GLSL}
 ${SHADE_GLSL}
 ${LEAF_GLSL}
 ${ROOM_GLSL}
@@ -466,27 +445,23 @@ void main() {
   vec2 puv = front ? vUv : vec2(1.0 - vUv.x, vUv.y);
   vec2 ouv = vec2(1.0 - puv.x, puv.y); // this spot, seen from the other side
   vec2 pcm = vUv * pageSize; // this spot on the sheet, in cm from the gutter's foot (the same on both faces)
-  // a deckled fore-edge ends raggedly (on the stack, the leaves under it show there); worn outer corners round off
-  float below = 1.0;
-  if (deckleK > 0.0) {
-    float toEdge = (pageSize.x - pcm.x) / deckleK;
-    if (toEdge < 0.04 + 0.22 * texture2D(paperMarks, vec2(0.5, pcm.y * 0.3 + paperSeed.x)).b) {
-#ifdef AIR
-      discard;
-#endif
-      below = 0.74;
-      for (float k = 1.0; k < 4.0; k++) if (toEdge < (0.04 + 0.22 * texture2D(paperMarks, vec2(0.5, pcm.y * 0.3 + paperSeed.x + 0.37 * k)).b) * (1.0 - 0.12 * k)) below -= 0.13;
-    }
-  }
-  float wornR = wearK * 0.35;
-  if (wornR > 0.001) {
-    vec2 cq = vec2(pageSize.x - pcm.x, min(pcm.y, pageSize.y - pcm.y));
-    if (cq.x < wornR && cq.y < wornR && length(vec2(wornR) - cq) > wornR) discard;
-  }
   // the sheet: its fibres (the other face is another part of the roll), and its pulp, thicker here and thinner there,
   // so that less or more gets through
   vec3 fibres = texture2D(paperNear, pcm / ${NEAR_CM.toFixed(1)} + paperSeed * 3.1 + (front ? vec2(0.0) : vec2(0.53, 0.29))).rgb;
   vec4 pulp = texture2D(paperFar, pcm / ${FAR_CM.toFixed(1)} + paperSeed);
+  // where it ends: a deckled edge, or one frayed by hands, is a fringe of fibres. On the stack the leaf under it shows there
+  vec4 bend = texture2D(tBend, pcm * bendAt.xy + bendAt.zw);
+  float inside = (2.0 * bend.b - 1.0) * RIM_CM + 0.03 * (fibres.b - 0.5) * step(bend.b, 0.95);
+  float below = 1.0;
+#ifdef AIR
+  if (inside < 0.0) discard;
+#else
+  float px = 0.7 * fwidth(pcm.x) + 1e-4;
+  if (inside < px) {
+    float under = 0.94 - 0.2 * exp(min(0.0, inside) / 0.035) - 0.1 * smoothstep(0.075, 0.095, -inside + 0.05 * (pulp.b - 0.5));
+    below = mix(1.0, under, smoothstep(px, -px, inside));
+  }
+#endif
   float thin = 1.0 - cloudK * (pulp.b - 0.5);
   // the print, and the other side's showing through, never quite in register (1–2 mm off, a hair skewed)
   float regX = front ? ouv.x : puv.x;
@@ -532,24 +507,12 @@ void main() {
   // a touch toned at the edges, as paper ages from the outside in
   float eD = min(1.0 - vUv.x, min(vUv.y, 1.0 - vUv.y));
   sheet *= mix(vec3(0.965, 0.95, 0.915), vec3(1.0), smoothstep(0.0, 0.03, eD));
-  // age and use. Marks are this face's own.
-  if (ageTone + foxK + soil + wearK > 0.0) {
-    vec4 mk = texture2D(paperMarks, pcm * 0.1 + paperSeed * 7.0 + (front ? vec2(0.0) : vec2(0.37, 0.61)));
-    float edgeCm = min(pageSize.x - pcm.x, min(pcm.y, pageSize.y - pcm.y)); // to the head, tail or fore-edge
-    float band = 1.0 - smoothstep(0.0, 1.2 + 1.8 * mk.g, edgeCm);
-    sheet *= mix(vec3(1.0), vec3(0.86, 0.71, 0.5), ageTone * band * band);
-    // foxing: a pale stain, and in it the rusty speck it came from
-    float fox = min(1.0, foxK) * mix(0.4, 1.0, 1.0 - smoothstep(0.0, 4.0, edgeCm));
-    sheet *= mix(vec3(1.0), vec3(0.82, 0.66, 0.44), fox * smoothstep(0.02, 0.45, mk.r));
-    sheet *= mix(vec3(1.0), vec3(0.72, 0.54, 0.4), fox * smoothstep(0.45, 0.85, mk.r));
-    // finger soil where pages are turned: the lower outer corner most, the upper a little, and along the fore-edge
-    float cLo = length(vec2((pageSize.x - pcm.x) * 0.8, pcm.y));
-    float cHi = length(vec2((pageSize.x - pcm.x) * 0.9, pageSize.y - pcm.y));
-    float foreM = 1.0 - smoothstep(0.0, 1.6, pageSize.x - pcm.x);
-    float lowMid = exp(-pow((pcm.y / pageSize.y - 0.3) / 0.25, 2.0));
-    float thumb = (1.0 - smoothstep(0.0, 6.0, cLo)) + 0.45 * (1.0 - smoothstep(0.0, 4.0, cHi)) + 0.35 * foreM * lowMid;
-    sheet *= mix(vec3(1.0), vec3(0.78, 0.74, 0.68), clamp(soil * thumb * (0.35 + 1.3 * mk.g), 0.0, 1.0) * 0.75);
-    sheet *= 1.0 - 0.07 * wearK * (1.0 - smoothstep(0.0, 0.3, edgeCm));
+  // years and hands: stains lie thicker where the pulp does, dirt goes into the pits and the creases
+  vec4 st = texture2D(tStain, vUv) * STAIN_FULL;
+  if (st.r + st.g + st.b + st.a > 0.001) {
+    float lie = 1.0 + 0.8 * (pulp.b - 0.5) + 0.3 * (fibres.b - 0.5);
+    float dirt = (front ? st.b : st.a) * (1.0 + 1.1 * (0.5 - fibres.b)) + 0.3 * bend.a;
+    sheet *= folioStain(st.r * lie, st.g * lie, dirt);
   }
   // laid paper: laid lines ≈ 1 mm apart across the sheet, chain lines ≈ 2.5 cm apart along it: the pulp is thinner
   // over the wires. Lines finer than the screen can draw fade out rather than shimmer.
@@ -566,8 +529,8 @@ void main() {
     g += laidK * vec2(0.07 * chainT * sign(fract(cf) - 0.5), 0.1 * sin(6.2831853 * lf) * fine);
   }
   sheet *= below;
-  vec2 cg = 1.0 - 2.0 * texture2D(paperCockle, pcm / 19.0 + paperSeed.yx).xy;
-  g += (front ? cg : -cg) * cockleK * 0.72 + press;
+  vec2 cg = 1.0 - 2.0 * bend.xy;
+  g += (front ? cg : -cg) * bendK + press;
   col *= sheet;
 
   vec3 N = normalize(vN);
@@ -625,8 +588,8 @@ void main() {
 // ------------------------------------------------------------------ page edges
 /**
  * The cut edges of the leaves. `map`: a real stack of 128 leaves seen edge-on with the light that gets in between them
- * (tools/blender/edges.py); 12 cm along by 128 leaves. aEdge: distance along the leaf (cm), which leaf (counting up,
- * a different start for each side), which face (0 head, 1 tail, 2 fore-edge), how far the leaves stand apart there
+ * (tools/blender/edges.py); 12 cm along by 128 leaves. aEdge: distance along the leaf (cm), which leaf of the
+ * book, which face (0 head, 1 tail, 2 fore-edge), how far the leaves stand apart there
  * (1: lying close).
  */
 export function makeEdgeMaterial({ map, color = '#dcd9d0' }) {
@@ -637,6 +600,10 @@ uniform sampler2D map;
 uniform vec3 color;
 uniform float dusk;
 uniform float gilt;
+uniform vec4 years; // toning, foxing, wear, how many leaves
+uniform float bookSeed;
+uniform vec2 pageSize;
+${YEARS_GLSL}
 uniform vec3 eye;
 uniform mat3 toWorld;
 uniform vec4 flameP0;
@@ -651,7 +618,7 @@ vec3 glint(vec3 at, vec3 light, vec3 n, vec3 w, vec3 along) {
 }
 void main() {
   // the stack's lines wander a little, and no stretch of it looks like the last
-  float v = vEdge.y + 1.6 * (folioNoise(vec2(vEdge.x * 0.21, vEdge.y * 0.05)) - 0.5);
+  float v = vEdge.y + 41.0 * floor(mod(vEdge.z, 4.0)) + 1.6 * (folioNoise(vec2(vEdge.x * 0.21, vEdge.y * 0.05)) - 0.5);
   vec2 uv = vec2(vEdge.x / 12.0 + floor(v / 128.0) * 0.37, v / 128.0);
   float l = texture2D(map, uv).r / 0.74;
   // sections, and leaves handled more or less
@@ -659,13 +626,17 @@ void main() {
   // where the leaves part a little, near the spine, dark shows between them
   float open = clamp(vEdge.w - 1.0, 0.0, 1.6);
   l *= 1.0 - open * 0.45 * smoothstep(0.35, 0.75, folioNoise(vec2(vEdge.y * 0.55 + 3.0, vEdge.x * 0.4)));
+  vec3 past = vec3(1.0);
+  if (years.x + years.y + years.z > 0.0) {
+    past = folioEdges(vEdge.x, vEdge.y, mod(vEdge.z, 4.0), pageSize, years, bookSeed, l);
+  }
   // (a block of leaves in the air doesn't stand in its own shadow: jump.js)
   vec3 s = vEdge.z > 3.5 ? vec3(1.0) : leafShade(vP);
   vec3 e = litBy(s);
   // (light goes in between the leaves and less comes out again: even turned full to the window an edge is darker than a page)
   float full = dot(e, vec3(0.33, 0.5, 0.17));
   if (full > 0.76) e *= (0.76 + 0.4 * (full - 0.76)) / full;
-  vec3 c = color * l * e * mix(1.0, 0.085, dusk);
+  vec3 c = color * past * l * e * mix(1.0, 0.085, dusk);
   if (gilt > 0.0) {
     // gold leaf over the cut edges, burnished: a mirror in which every section and every leaf lies a little
     // differently, so that the room and a flame show in it as streaks
@@ -676,11 +647,13 @@ void main() {
     vec3 m = folioRoomEnv(toWorld * reflect(-w, n), 0.28) * 0.68 + 0.08 * e;
     m += glint(flameP0.xyz, vF.x * s.y * flame0, n, w, along) + glint(flameP1.xyz, vF.y * s.z * beamAt(vP) * flame1, n, w, along);
     m *= vec3(0.93, 0.66, 0.28) * (0.6 + 0.4 * l);
-    c = mix(c, m, gilt);
+    // (rubbed thin where it was held, the paper shows through)
+    float bare = smoothstep(0.35, 1.0, years.z * (0.35 + folioNoise(vec2(vEdge.x * 0.9, v * 0.11))) * (0.5 + folioNoise(vec2(vEdge.x * 7.0, v * 0.9))));
+    c = mix(c, m * mix(vec3(1.0), past, 0.6), gilt * (1.0 - 0.8 * bare));
   }
   gl_FragColor = vec4(folioOut(c), 1.0);
 }`,
-      { ...roomUniforms, map: { value: map }, color: { value: new THREE.Color(color) }, gilt: { value: 0 } },
+      { ...roomUniforms, map: { value: map }, color: { value: new THREE.Color(color) }, gilt: { value: 0 }, years: { value: new THREE.Vector4() }, bookSeed: { value: 0 }, pageSize: { value: new THREE.Vector2(15, 22.6) } },
       'attribute vec4 aEdge;\nvarying vec4 vEdge;',
       'vEdge = aEdge;',
     ),
@@ -698,21 +671,36 @@ uniform vec3 endColor;
 uniform float dusk;
 uniform sampler2D skin;
 uniform float tile;
+uniform vec4 years; // wear, age, the book's number, leather
+uniform vec2 paperPast; // toning, foxing
+${YEARS_GLSL}
+${RUB_GLSL}
 void main() {
   vec4 s = texture2D(skin, vCloth.xy / tile);
   vec3 N = normalize(vN);
   vec2 g = (s.rg * 2.0 - 1.0) * 1.2;
   vec3 n = normalize(N - vec3(g, 0.0));
   float rel = clamp((0.45 + dot(n, keyDir)) / (0.45 + max(0.0, dot(N, keyDir))), 0.3, 1.6);
-  vec3 c = color * (1.0 + (s.b - 0.5) * 3.0) * rel;
+  vec3 c = color;
+  vec3 ends = endColor;
+  if (years.x + years.y > 0.0) {
+    vec4 z = texture2D(tScuff, vCloth.xy / ${SCUFF_CM.toFixed(1)} + years.z * vec2(3.7, 8.1));
+    // the outer rim is what the book stands and slides on
+    vec2 rub = vCloth.z < -0.5 ? vec2(0.0) : folioRub(years.x, max(0.0, min(vCloth.z, vCloth.w)), length(max(vec2(0.0), vCloth.zw)), 0.0, s.a, z);
+    c = folioSunned(c, 0.3 * years.y);
+    c = mix(c, folioUnder(color, years.w) * (0.72 + 0.4 * z.a + 0.3 * (s.a - 0.5)), rub.x * (0.62 + 0.3 * z.a));
+    c = mix(c, FOLIO_BOARD * (0.75 + 0.5 * z.a), rub.y);
+    ends *= folioStain(paperPast.x * (0.8 + 0.5 * z.r), 0.0, 0.5 * years.x * z.r);
+  }
+  c *= (1.0 + (s.b - 0.5) * 3.0) * rel;
   // the cloth is turned in over the board; the endpaper is pasted down on it, a little in from the edge
   float inn = min(vCloth.z, vCloth.w) + 0.02 * (folioNoise(vCloth.xy * 0.9) - 0.5);
   float e = smoothstep(0.29, 0.29 + max(0.008, fwidth(inn)), inn);
   float lip = 1.0 - 0.3 * smoothstep(0.24, 0.29, inn) * (1.0 - e);
-  c = mix(c * lip, endColor * mix(1.0, 0.1, dusk) * (0.96 + 0.08 * folioNoise(vCloth.xy * 9.0)), e);
+  c = mix(c * lip, ends * mix(1.0, 0.1, dusk) * (0.96 + 0.08 * folioNoise(vCloth.xy * 9.0)), e);
   gl_FragColor = vec4(folioOut(c * litE()), 1.0);
 }`,
-      { color: { value: new THREE.Color(color) }, endColor: { value: new THREE.Color(end) }, skin: { value: dark }, tile: { value: 1 } },
+      { color: { value: new THREE.Color(color) }, endColor: { value: new THREE.Color(end) }, skin: { value: dark }, tile: { value: 1 }, years: { value: new THREE.Vector4() }, paperPast: { value: new THREE.Vector2() }, tScuff: scuffs },
       'attribute vec4 aCloth;\nvarying vec4 vCloth;',
       'vCloth = aCloth;',
     ),
@@ -888,7 +876,7 @@ export function openBookMaterials(map) {
 }
 
 /** cloth: the binding's colour; maps: its weave (binding.bindingMaps); paper: paper.resolvePaper()'s answer. */
-export function dressOpenBook(mats, { cloth, maps, paper }) {
+export function dressOpenBook(mats, { cloth, maps, paper, book }) {
   const c = new THREE.Color(cloth);
   const u = mats.cloth.uniforms;
   u.color.value.copy(c);
@@ -897,6 +885,13 @@ export function dressOpenBook(mats, { cloth, maps, paper }) {
   mats.band.uniforms.silkB.value.copy(c).multiplyScalar(0.3);
   if (!paper) return;
   mats.edge.uniforms.color.value.copy(PAGE_EDGE).multiply(paper.edgeColor);
-  mats.edge.uniforms.gilt.value = paper.edge === 'gilt' ? 1 : 0;
+  const e = mats.edge.uniforms;
+  e.gilt.value = paper.edge === 'gilt' ? 1 : 0;
+  e.years.value.set(paper.ageTone, paper.foxK, paper.wear, book.leaves);
+  e.bookSeed.value = book.seed;
+  e.pageSize.value.set(book.W, book.H);
   u.endColor.value.copy(paper.tint).multiply(END_TINT);
+  u.years.value.set(paper.worn, paper.settings.age, book.seed, book.leather ? 1 : 0);
+  u.paperPast.value.set(paper.ageTone, paper.foxK);
+  mats.band.uniforms.silkA.value.set(SILK[0]).multiplyScalar(1 - 0.3 * paper.settings.age - 0.15 * paper.wear);
 }

@@ -6,8 +6,9 @@ import { Leaf } from './leaf.js';
 import { LV, NR } from './airleaf.js';
 import { NARC, STATIONS } from './block.js';
 import { BookLight } from './booklight.js';
+import { seedOf } from './years.js';
 import { END_TINT, dressOpenBook, lightUniforms, openBookMaterials } from './bookmats.js';
-import { bindingMaps } from './binding.js';
+import { bindingKind, bindingMaps } from './binding.js';
 import { FLAG, flagsOf, makeFlagMesh, flagMatrix, flagScreenBox, pickBox } from './markers.js';
 import { applyPaper } from './paper.js';
 import { InkLayer } from './ink.js';
@@ -159,7 +160,7 @@ export class Reader {
     app.shelf.ensureCover(entry);
     this.prepare();
     const book = this.model;
-    book.use(d, { cover, back, spine, cloth });
+    book.use(d, { cover, back, spine, cloth, hurt: entry.model.hurt });
     book.group.position.copy(d.center).multiplyScalar(-1);
     this.root.add(book.group);
     this.reach = OpenBook.reach(d);
@@ -296,6 +297,7 @@ export class Reader {
     this.dropThumbs();
     this.text = this.nums = null;
     clearTimeout(this._ahead);
+    clearTimeout(this._years);
     renderQueue.lanes = 1;
     pagestore.trim();
     this.ink.dispose();
@@ -304,6 +306,7 @@ export class Reader {
     app.shelf.hiddenEntry = null;
     app.shelf.openGap = 0;
     this.active = false;
+    for (const leaf of this.ends) this.ageLeaf(leaf); // (its endpapers' stains are given back)
     this.phase = null;
     app.camera.zoom = 1;
     app.shelf.syncMarkers(this.entry); // its flags as you left them
@@ -697,7 +700,7 @@ export class Reader {
     if (!this.app.livingWear) return;
     this.app.noteTurn(this.meta, k);
     const leaf = this.leafOf.get(k);
-    if (leaf) leaf.u.soil.value = this.soilFor(k);
+    if (leaf) this.ageLeaf(leaf);
   }
 
 
@@ -739,22 +742,53 @@ export class Reader {
 
 
   // =============================================================== paper
-  /** The book's paper (its own, or the library's) on the leaves; again whenever it changes. */
-  applyPaper() {
+  /** The book's paper (its own, or the library's) on the leaves; again whenever it changes. quick: a slider is moving. */
+  applyPaper(quick = false) {
     if (!this.meta) return;
     const r = this.app.paperFor(this.meta);
     this.paperRes = r;
     this.app.shared.paper.use(r.type); // the type's own fibres, formation and surface
     applyPaper(this.app.shared.paper.u, r, this.d.Wp, this.d.Hp);
     const { look } = this.meta;
-    dressOpenBook(this.model.mats, { cloth: look.cloth, maps: bindingMaps(look), paper: r });
+    const { Wp: W, Hp: H, leaves } = this.d;
+    this.past = { seed: seedOf(this.meta), leaves, W, H, leather: bindingKind(look) === 'leather' };
+    if (r.wear > 0 || r.settings.age > 0) this.app.shared.paper.years.scuff();
+    this.model.hurt = { wear: r.wear, seed: this.past.seed };
+    dressOpenBook(this.model.mats, { cloth: look.cloth, maps: bindingMaps(look), paper: r, book: this.past });
     if (this.entry) this.app.shelf.syncPaper(this.entry, r); // the page block's colour and edges too
-    for (const leaf of this.leafOf.values()) leaf.u.soil.value = this.soilFor(leaf.k);
+    this.quick = quick;
+    for (const leaf of this.leafOf.values()) this.ageLeaf(leaf);
+    this.ends.forEach((leaf, sd) => this.ageLeaf(leaf, sd ? -1 : leaves));
+    this.quick = false;
+    if (!quick) this.ageAhead();
     this.app.invalidate();
   }
 
 
-  /** Finger soil on a leaf: the book's wear, or (when books wear as you read) more on the leaves you turned. */
+  /** What years and hands left on a leaf (years.js), as far as this book's have come; on a leaf put away, nothing. */
+  ageLeaf(leaf, k = leaf.k) {
+    const { years } = this.app.shared.paper;
+    const r = this.paperRes;
+    const was = leaf.past;
+    const end = this.ends.includes(leaf);
+    leaf.setPast(r && this.active && (k >= 0 || end) ? years.take(k, this.past, r, this.soilFor(k), this.quick) : null, r ? r.cockleK : 0);
+    years.release(was);
+  }
+
+  /** The leaves the next turns will show get their years' marks while the book lies still, one at a time. */
+  ageAhead(wait = 200) {
+    clearTimeout(this._years);
+    this._years = setTimeout(() => {
+      const r = this.paperRes;
+      if (!this.active || !r || !this.past) return;
+      if (this.phase !== 'reading' || this.flights.length) return this.ageAhead();
+      const { years } = this.app.shared.paper;
+      for (const k of [this.s + 1, this.s - 2, this.s + 2, this.s - 3])
+        if (k >= 0 && k < this.d.leaves && years.ready(k, this.past, r, this.soilFor(k))) return this.ageAhead(60);
+    }, wait);
+  }
+
+  /** How much a leaf was handled: the book's wear, or (when books wear as you read) more on the leaves you turned. */
   soilFor(k) {
     const r = this.paperRes;
     if (!r) return 0;

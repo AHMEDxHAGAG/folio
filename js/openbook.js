@@ -8,6 +8,7 @@
 //
 // Book frame: x across, gutter at 0; y up the page, centred; z off the table, the boards' inner faces at 0.
 
+import { knocked } from './years.js';
 import * as THREE from 'three';
 import { BlockShape, NARC, NLAY, STATIONS } from './block.js';
 import { SpineMesh, boardGeometry } from './book3d.js';
@@ -163,6 +164,7 @@ export class OpenBook {
     this.shade = new LeafShade();
     this.job = null;
     this.open = 1;
+    this.hurt = { wear: 0, seed: 0 }; // its boards' corners, knocked about
     this.build();
     this.setRig(daylight(), GLOW);
   }
@@ -222,13 +224,14 @@ export class OpenBook {
     if (!art) return;
     const { d } = this;
     const face = (fore, mat) => {
-      const m = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, fore), [undefined, undefined, mat]);
+      const m = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, fore, art.hurt), [undefined, undefined, mat]);
       g.add(m);
       return m;
     };
     this.backBoard = face(1, art.back);
     this.frontBoard = face(-1, art.cover);
     this.case = new SpineMesh(d, art.spine, art.cloth, null);
+    this.case.hurt = art.hurt;
     g.add(this.case.mesh);
   }
 
@@ -426,6 +429,8 @@ export class OpenBook {
       aEdge[q * 4 + 3] = d;
       q++;
     };
+    // (which leaf of the book a layer is: the first lies lowest on the left, the last lowest on the right)
+    const leafAt = (sd, l, n) => (sd ? (l / NLAY) * n : leaves - (l / NLAY) * n);
     for (const e of [1, -1])
       for (let sd = 0; sd < 2; sd++) {
         const n = (S[sd].h / tp) * leaves;
@@ -436,7 +441,7 @@ export class OpenBook {
             const o1 = (l < NLAY ? l + 1 : l) * NS + i;
             const o0 = (l < NLAY ? l : l - 1) * NS + i;
             const th = Math.hypot(S[sd].X[o1] - S[sd].X[o0], S[sd].Z[o1] - S[sd].Z[o0]);
-            put(S[sd].X[o], (e * Hp) / 2, S[sd].Z[o], 0, e, 0, STATIONS[i] * Wp, (l / NLAY) * n + sd * 1000, e > 0 ? 0 : 1, th * NLAY / Math.max(1e-3, S[sd].h));
+            put(S[sd].X[o], (e * Hp) / 2, S[sd].Z[o], 0, e, 0, STATIONS[i] * Wp, leafAt(sd, l, n), e > 0 ? 0 : 1, th * NLAY / Math.max(1e-3, S[sd].h));
           }
       }
     for (let sd = 0; sd < 2; sd++) {
@@ -451,7 +456,7 @@ export class OpenBook {
         tx /= m;
         tz /= m;
         const s = sd ? -1 : 1;
-        for (let j = 0; j <= FORE; j++) put(S[sd].X[o], (j / FORE - 0.5) * Hp, S[sd].Z[o], tz * s, 0, -tx * s, (j / FORE) * Hp, (l / NLAY) * n + sd * 1000 + 500, 2, m / Math.max(1e-3, S[sd].h));
+        for (let j = 0; j <= FORE; j++) put(S[sd].X[o], (j / FORE - 0.5) * Hp, S[sd].Z[o], tz * s, 0, -tx * s, (j / FORE) * Hp, leafAt(sd, l, n), 2, m / Math.max(1e-3, S[sd].h));
       }
     }
     this.edges.moved();
@@ -463,6 +468,7 @@ export class OpenBook {
     const hc = Hp / 2 + ov;
     const c = Math.cos(this.shape.beta);
     const s = Math.sin(this.shape.beta);
+    const { hurt } = this;
     let q = 0;
     for (let sd = 0; sd < 2; sd++) {
       // in the half's own frame: its spine edge in the joint, its fore-edge beyond the leaves
@@ -503,8 +509,15 @@ export class OpenBook {
           const m = (i % RING) * 4;
           const dx = ring[m + 2];
           const dy = ring[m + 3];
-          const x = cx + (ring[m] + dx * (rc - inn)) * k;
-          const y = (ring[m + 1] + dy * (rc - inn)) * k;
+          let x = cx + (ring[m] + dx * (rc - inn)) * k;
+          let y = (ring[m + 1] + dy * (rc - inn)) * k;
+          const inX = x1 - x;
+          const inY = hc - Math.abs(y);
+          if (hurt.wear > 0 && inX < 1.2 && inY < 1.2) {
+            const w = knocked(hurt, x - cx, y, 2 * hw, 2 * hc, 1, sd ? -1 : 1);
+            x += w[0];
+            y += w[1];
+          }
           P[q * 3 + 1] = y;
           N[q * 3 + 1] = dy * no;
           if (sd) {
@@ -524,8 +537,8 @@ export class OpenBook {
           const down = z < 0 ? -z : 0;
           aCloth[q * 4] = (x + dx * down) * (sd ? -1 : 1);
           aCloth[q * 4 + 1] = y + dy * down;
-          aCloth[q * 4 + 2] = x1 - x;
-          aCloth[q * 4 + 3] = hc - Math.abs(y);
+          aCloth[q * 4 + 2] = inX;
+          aCloth[q * 4 + 3] = inY;
           q++;
         }
       }
@@ -554,8 +567,8 @@ export class OpenBook {
         S.aCloth[q * 4] = S.P[q * 3];
         S.aCloth[q * 4 + 1] = S.P[q * 3 + 1];
         S.aCloth[q * 4 + 1] = S.P[q * 3 + 1] + (v < 0.5 ? -0.1 : 0.1) * roll;
-        S.aCloth[q * 4 + 2] = 0;
-        S.aCloth[q * 4 + 3] = 0;
+        S.aCloth[q * 4 + 2] = -1; // (no edge of a board)
+        S.aCloth[q * 4 + 3] = -1;
         q++;
       }
     S.moved();

@@ -431,7 +431,7 @@ class App {
   setBookPaper(meta, settings, { final = true } = {}) {
     if (settings) meta.paper = { ...settings };
     else delete meta.paper;
-    if (this.reader.isOpen && this.reader.meta === meta) this.reader.applyPaper();
+    if (this.reader.isOpen && this.reader.meta === meta) this.reader.applyPaper(!final);
     if (!final) return;
     store.putBook(meta).catch(() => {});
     this.repaper();
@@ -440,7 +440,7 @@ class App {
   /** The library's paper (every book without its own). */
   setLibraryPaper(settings, { final = true } = {}) {
     this.libraryPaper = { ...settings };
-    if (this.reader.isOpen && !this.reader.meta.paper) this.reader.applyPaper();
+    if (this.reader.isOpen && !this.reader.meta.paper) this.reader.applyPaper(!final);
     if (!final) return;
     saveLibraryPaper(this.libraryPaper);
     this.repaper();

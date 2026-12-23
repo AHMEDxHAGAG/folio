@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import { COMMON } from './bookmats.js';
+import { RUB_GLSL, scuffs, SCUFF_CM, YEARS_GLSL } from './years.js';
 import { roomUniforms, ROOM_GLSL } from './room.js';
 import { roomLight, ROOM_LIGHT_GLSL, OPEN } from './roomlight.js';
 
@@ -142,6 +143,17 @@ uniform vec2 face; // the size of the face its uv spans (cm)
 uniform float tile;
 uniform vec4 feel; // relief, tone, rough, gloss
 uniform vec3 more; // fuzz, wear, metal
+#ifdef YEARS
+uniform vec4 years; // the book's wear, its age, its number, and which part this is: 0 front, 1 back, 2 spine, 3 a board's edge
+uniform vec3 dye; // the binding's own colour
+uniform float leather;
+${RUB_GLSL}
+#endif
+#ifdef BLOCK
+uniform vec4 past; // toning, foxing, wear, how many leaves
+uniform vec3 page; // a page's size, the book's number
+${YEARS_GLSL}
+#endif
 #ifdef GROUND
 varying vec4 vClip;
 uniform sampler2D tShare; // the light on what the books stand on, and what it mirrors of them (stage.js)
@@ -171,12 +183,69 @@ void main() {
 #ifdef STAMPED
   stamp = a.a;
 #endif
+#ifdef BLOCK
+  if (past.x + past.y + past.z > 0.0) {
+    float l = a.r / 0.74;
+    float l0 = l;
+    float which = N.y > 0.5 ? 0.0 : N.y < -0.5 ? 1.0 : 2.0;
+    base *= folioEdges(cm.x / face.x * 12.0, past.w - vUv.y * 128.0, which, page.xy, past, page.z, l);
+    base *= l / max(l0, 0.05);
+  }
+#endif
+  float matt = 0.0;
+  float flat1 = 0.0;
+#ifdef YEARS
+  if (years.x + years.y > 0.0) {
+    vec4 z = texture2D(tScuff, cm / ${SCUFF_CM.toFixed(1)} + years.z * vec2(7.3, 3.1) + years.w * 0.37);
+    float broad = texture2D(tScuff, cm / 53.0 + years.z * vec2(2.7, 9.1) + years.w * 0.21).r;
+    vec2 in1 = min(cm, face - cm);
+    float d = in1.y, c = 9.0, extra = 0.0, sun = 0.0;
+    if (years.w < 1.5) {
+      float fore = years.w < 0.5 ? face.x - cm.x : cm.x;
+      float hinge = face.x - fore;
+      d = min(fore, in1.y);
+      c = length(vec2(fore, in1.y));
+      // hands hold it by the fore-edge, it slides about on its back
+      extra = 0.5 * exp(-hinge / 0.12) + 0.75 * smoothstep(0.45, 0.9, broad) * z.r + (years.w > 0.5 ? 0.3 * z.g : 0.0);
+      sun = 0.55 * exp(-min(hinge, in1.y) / (0.5 + 1.2 * broad)) + 0.18 * broad;
+    } else if (years.w < 2.5) {
+      // pulled off the shelf by its head, set down on its tail; the ridges along the joints
+      c = 1.5 * in1.y + 0.25 * in1.x;
+      extra = 0.6 * exp(-pow((in1.x - 0.72) / 0.13, 2.0)) * (0.3 + z.r) + 0.55 * smoothstep(0.4, 0.9, broad) * z.r;
+      sun = 0.75 + 0.5 * (broad - 0.5);
+    } else {
+      d = 0.03;
+      extra = 0.35 * z.r;
+      sun = 0.3;
+    }
+    // stamped letters lose their foil in flakes, or their colour
+    float gone = smoothstep(-0.16, 0.16, years.x * (0.35 + 0.8 * broad + 0.9 * exp(-d / 0.5)) + 0.25 * years.y * broad + 0.4 * years.x * z.g - 1.42 + 0.75 * z.a) * stamp;
+    base = mix(base, dye * 0.72, gone);
+    stamp *= 1.0 - gone;
+    // light, damp and dust
+    float dull = years.y * (0.35 + 0.65 * z.r);
+    float gold = stamp * smoothstep(0.18, 0.32, base.r) * step(base.g * 1.2, base.r) * step(base.b * 1.5, base.g);
+    base = mix(base, folioSunned(base, years.y * sun), 1.0 - gold);
+    base *= mix(vec3(1.0), vec3(0.74, 0.62, 0.45), gold * dull);
+    base *= mix(vec3(1.0), vec3(0.9, 0.82, 0.66), years.y * (0.3 + 0.5 * z.r) * (1.0 - gold)); // (and the brown of old dust)
+    base *= 1.0 - (0.09 * years.y + 0.08 * years.x) * smoothstep(0.35, 0.95, z.r) * (1.0 - gold);
+    base = mix(base, base * 1.25 + vec3(0.05, 0.046, 0.038), years.y * 0.45 * z.b * (1.0 - stamp));
+    // rubbed
+    vec2 rub = folioRub(years.x, d, c, extra, s.a, z);
+    rub.x *= 1.0 - 0.5 * stamp;
+    base = mix(base, folioUnder(dye, leather) * (0.72 + 0.4 * z.a + 0.3 * (s.a - 0.5)), rub.x * (0.62 + 0.3 * z.a));
+    base = mix(base, FOLIO_BOARD * (0.75 + 0.5 * z.a), rub.y);
+    stamp *= 1.0 - rub.y;
+    matt = max(rub.y, rub.x * leather * 0.7);
+    flat1 = 0.45 * rub.x;
+  }
+#endif
   // gold or copper foil is metal, any other colour a pigment
   float metal = stamp * smoothstep(0.18, 0.32, base.r) * step(base.g * 1.2, base.r) * step(base.b * 1.5, base.g);
   // (it lies over the threads and shows them, and misses the deepest gaps between them)
   float miss = metal * smoothstep(0.34, 0.14, s.a);
   metal *= 1.0 - 0.7 * miss;
-  vec2 slope = (s.rg * 2.0 - 1.0) * ${SLOPE.toFixed(1)} * feel.x * (1.0 - mix(0.8, 0.42, metal) * stamp);
+  vec2 slope = (s.rg * 2.0 - 1.0) * ${SLOPE.toFixed(1)} * feel.x * (1.0 - mix(0.8, 0.42, metal) * stamp) * (1.0 - flat1);
 #ifdef STAMPED
   // the edge of an impression, no finer than what a pixel shows
   vec2 e = max(artPx, fwidth(vUv));
@@ -202,7 +271,10 @@ void main() {
   base = mix(base, base * 1.25 + 0.03, worn);
 
   float shine = max(metal, more.z);
-  float rough = mix(mix(feel.z, 0.55, stamp), 0.24, metal);
+  float rough = mix(mix(mix(feel.z, 0.55, stamp), 0.24, metal), 0.85, matt);
+#ifdef YEARS
+  rough += 0.2 * metal * years.y;
+#endif
   vec2 gate;
   vec3 glint;
   vec3 E = roomLightAt(vP, n, N, V, max(rough, 0.3), gate, glint);
@@ -255,9 +327,11 @@ void main() {
  * @param face    the size its uv spans, in centimetres
  * @param gates   what stands beside it (roomlight.makeGates)
  * @param ground  the uniforms of the ground (stage.js), for what lies on it: it takes the books' shade from there
+ * @param part     worn and bleached with the book's years: 0 its front, 1 its back, 2 its spine, 3 a board's edge
+ * @param block    the page block's edges, browned and soiled
  * @param byThePage it lies on the open book: beside a lamp the eye adjusts to it as to the page
  */
-export function makeSkin({ binding = null, color = 0xffffff, map = null, stamped = false, repeat = [1, 1], face = [16, 24], rough = 0.8, gloss = 0.6, metal = 0, wear = false, tinted = false, opacity = 1, gates = OPEN, ground = null, byThePage = false } = {}) {
+export function makeSkin({ binding = null, color = 0xffffff, map = null, stamped = false, repeat = [1, 1], face = [16, 24], rough = 0.8, gloss = 0.6, metal = 0, wear = false, tinted = false, opacity = 1, gates = OPEN, ground = null, byThePage = false, part = -1, block = false } = {}) {
   const u = {
     ...roomUniforms,
     ...roomLight,
@@ -273,8 +347,10 @@ export function makeSkin({ binding = null, color = 0xffffff, map = null, stamped
     face: { value: new THREE.Vector2(...face) },
     feel: { value: new THREE.Vector4(0, 0, rough, gloss) },
     more: { value: new THREE.Vector3(0, 0, metal) },
+    ...(part >= 0 && { years: { value: new THREE.Vector4(0, 0, 0, part) }, dye: { value: new THREE.Color(color) }, leather: { value: 0 }, tScuff: scuffs }),
+    ...(block && { past: { value: new THREE.Vector4(0, 0, 0, 1) }, page: { value: new THREE.Vector3(15, 22, 0) } }),
   };
-  const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: VERT, fragmentShader: FRAG, defines: { ...(tinted && { TINTED: 1 }), ...(stamped && { STAMPED: 1 }), ...(ground && { GROUND: 1 }), ...(byThePage && { BY_THE_PAGE: 1 }) }, transparent: opacity < 1, depthWrite: opacity >= 1 });
+  const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: VERT, fragmentShader: FRAG, defines: { ...(tinted && { TINTED: 1 }), ...(stamped && { STAMPED: 1 }), ...(ground && { GROUND: 1 }), ...(byThePage && { BY_THE_PAGE: 1 }), ...(part >= 0 && { YEARS: 1 }), ...(block && { BLOCK: 1 }) }, transparent: opacity < 1, depthWrite: opacity >= 1 });
   m.userData.wear = wear;
   Object.defineProperty(m, 'color', { get: () => u.tint.value }); // (as three's own materials have it)
   if (binding) setBindingKind(m, binding);
@@ -291,6 +367,7 @@ export function setBindingKind(m, kind) {
   u.tile.value = B.tile;
   u.feel.value.set(B.relief, B.tone, B.rough, B.gloss);
   u.more.value.set(B.fuzz, m.userData.wear ? B.wear : 0, 0);
+  if (u.leather) u.leather.value = kind === 'leather' ? 1 : 0;
 }
 
 /** Set (or clear) the artwork of a material. */

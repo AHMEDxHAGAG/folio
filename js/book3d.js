@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { clamp } from './anim.js';
 import { bindingKind, makeSkin, setBindingArt, setBindingKind } from './binding.js';
 import { PAGE_EDGE } from './bookmats.js';
+import { knocked } from './years.js';
 import { makeGates } from './roomlight.js';
 import { bandPicture } from './textures.js';
 
@@ -263,6 +264,8 @@ export class SpineMesh {
     const O = this.occ;
     const C = SPINE_NS + 1;
     const half = bt / 2;
+    const hurt = this.hurt ? this.hurt.wear : 0;
+    const seed = this.hurt ? this.hurt.seed : 0;
     for (let i = 0; i <= SPINE_NS; i++) {
       const [px, pz] = pts[i];
       const nx = -tans[i][1]; // outward
@@ -290,6 +293,13 @@ export class SpineMesh {
         } else {
           off = c - r * Math.cos(row.th);
           y = -ytop - r * Math.sin(row.th);
+        }
+        if (hurt) {
+          // the ends of the spine: pushed in where it was pulled off the shelf, and soft
+          const end = Math.max(0, 1 - (Hc / 2 - Math.abs(y)) / 0.5);
+          const w = hurt * end * end * (0.02 + 0.07 * Math.sin(Math.PI * u) ** 2 * (0.6 + 0.4 * Math.sin(seed * 40 + (y > 0 ? 0 : 2))) + 0.012 * Math.sin(u * 13 + seed * 90));
+          y -= Math.sign(y) * w;
+          off -= 0.7 * w * (off > c ? 1 : 0.4);
         }
         const k = jr * C + i;
         P[k * 3] = px + nx * off;
@@ -412,7 +422,7 @@ const BOARD_EDGE = 0.06;
 const BOARD_ROLL = 3;
 const BOARD_ARC = 6;
 
-export function boardGeometry(W, H, bt, fore) {
+export function boardGeometry(W, H, bt, fore, hurt = null) {
   const h = bt / 2;
   const E = BOARD_EDGE;
   // the outline round the corners, CCW seen from +z: (+x,−y) → (+x,+y) → (−x,+y) → (−x,−y)
@@ -498,6 +508,8 @@ export function boardGeometry(W, H, bt, fore) {
   };
   fan(E, -h, -1, uvOuter, groups[2], true);
   fan(E, h, 1, uvInner, groups[1], false);
+  if (hurt && hurt.wear > 0)
+    for (let i = 0; i < pos.length; i += 3) knocked(hurt, pos[i], pos[i + 1], W, H, fore, fore).forEach((v, k) => (pos[i + k] += v));
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
@@ -515,6 +527,7 @@ export function boardGeometry(W, H, bt, fore) {
 export class BookModel {
   /** d: dims from bookDims(). mats: { cover, back, cloth, endpaper, spine, headband, edge }. */
   constructor(d, mats) {
+    this.d = d;
     this.group = new THREE.Group();
     this.group.name = 'book';
     this.back = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, 1), [mats.cloth, mats.endpaper, mats.back]);
@@ -527,6 +540,20 @@ export class BookModel {
     this.spine.update(Math.PI, 0);
     this.group.add(this.back, this.front, this.block, this.spine.mesh);
     if (this.spine.band) this.group.add(this.spine.band.mesh);
+  }
+
+  /** Its corners and the ends of its spine, knocked about by use. hurt: { wear, seed }. */
+  setHurt(hurt) {
+    if (this.hurt && Math.abs(this.hurt.wear - hurt.wear) < 0.004) return;
+    const { Wc, Hc, bt } = this.d;
+    if (this.hurt || hurt.wear > 0)
+      for (const [m, fore] of [[this.back, 1], [this.front, -1]]) {
+        m.geometry.dispose();
+        m.geometry = boardGeometry(Wc, Hc, bt, fore, hurt);
+      }
+    this.hurt = this.spine.hurt = hurt;
+    this.spine.key = '';
+    this.spine.update(Math.PI, 0);
   }
 
   /** Meshes used for picking on the shelf. */
@@ -553,16 +580,17 @@ export function makeBookMaterials(look, tex, shared, d, paper) {
   const color = new THREE.Color(look.cloth);
   const gates = makeGates();
   const face = [d.Wc, d.Hc];
-  const cover = makeSkin({ binding: kind, color, face, stamped: true, wear: true, gates });
-  const back = makeSkin({ binding: kind, color, face, wear: true, gates });
+  const cover = makeSkin({ binding: kind, color, face, stamped: true, wear: true, part: 0, gates });
+  const back = makeSkin({ binding: kind, color, face, wear: true, part: 1, gates });
   const inner = makeSkin({ binding: kind, color, face, gates });
-  const edges = makeSkin({ binding: kind, color, face: [3, d.Hc], gates });
+  const edges = makeSkin({ binding: kind, color, face: [3, d.Hc], part: 3, gates });
   // the boards' edges are often seen exactly edge-on: depth on such a sliver is ill-conditioned and would poke a
   // hairline through the spine — push it back
   edges.polygonOffset = true;
   edges.polygonOffsetFactor = 4;
   edges.polygonOffsetUnits = 4;
-  const spine = makeSkin({ binding: kind, face: [d.arc, d.Hc], stamped: true, wear: true, gates });
+  const spine = makeSkin({ binding: kind, face: [d.arc, d.Hc], stamped: true, wear: true, part: 2, gates });
+  spine.uniforms.dye.value.copy(color);
   setBindingArt(spine, tex.spine);
   const headband = makeSkin({ map: headbandTexture(color), rough: 0.5, gates });
   return { cover, back, cloth: edges, endpaper: inner, spine, headband, edge: blockMaterial(shared, paper, gates), gates };
@@ -579,7 +607,18 @@ function blockMaterial(shared, r, gates) {
   const gilt = r.edge === 'gilt';
   // (the picture of the edges is as bright as 0.74 on average)
   const color = gilt ? new THREE.Color(0.86, 0.6, 0.24) : PAGE_EDGE.clone().multiply(r.edgeColor);
-  return makeSkin({ map: shared.edges, color: color.multiplyScalar(1 / 0.74), rough: gilt ? 0.35 : 0.9, gloss: 0.3, metal: gilt ? 0.8 : 0, gates });
+  return makeSkin({ map: shared.edges, color: color.multiplyScalar(1 / 0.74), rough: gilt ? 0.35 : 0.9, gloss: 0.3, metal: gilt ? 0.8 : 0, block: true, gates });
+}
+
+/** A book's age and wear on its outside and its page block. r: its paper (paper.resolvePaper); seed: years.seedOf. */
+export function ageBookMaterials(mats, r, seed, d) {
+  for (const k of ['cover', 'back', 'cloth', 'spine']) {
+    const y = mats[k].uniforms.years.value;
+    y.set(r.worn, r.settings.age, seed, y.w);
+  }
+  const u = mats.edge.uniforms;
+  u.past.value.set(r.ageTone, r.foxK, r.wear, d.leaves);
+  u.page.value.set(d.Wp, d.Hp, seed);
 }
 
 /** Recolour / change the binding of a material set in place. */
@@ -589,5 +628,6 @@ export function restyleBookMaterials(mats, look, plain) {
   for (const k of ['cover', 'back', 'endpaper', 'cloth', 'spine']) setBindingKind(mats[k], kind);
   for (const k of ['back', 'endpaper', 'cloth']) mats[k].color.copy(cloth);
   if (plain) mats.cover.color.copy(cloth);
+  for (const k of ['cover', 'back', 'cloth', 'spine']) mats[k].uniforms.dye.value.copy(cloth);
   setBindingArt(mats.headband, headbandTexture(cloth));
 }

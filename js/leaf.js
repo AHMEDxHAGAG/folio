@@ -3,12 +3,15 @@
 
 import { LeafMesh } from './airleaf.js';
 import { blankWhite, clearInk, leafUniforms, makePageMaterial } from './bookmats.js';
+import { BEND_FULL, CLEAN } from './years.js';
 
 export class Leaf extends LeafMesh {
   constructor(paper) {
     const u = leafUniforms();
     super(makePageMaterial(paper, u), makePageMaterial(paper, u, true));
     this.u = u;
+    this.paper = paper;
+    this.past = null; // what years and hands left on it (years.js), if anything
     this.k = -1; // which leaf of the book (its pages are 2k+1 and 2k+2)
     this.side = 0; // lying on the right (0) or the left (1); −1 in the air
     this.key = ''; // how it lies now (so it's laid down again only when the stack under it changes)
@@ -31,6 +34,18 @@ export class Leaf extends LeafMesh {
     u.mapBack.value = back || blankWhite;
     u.inkFront.value = inkFront || clearInk;
     u.inkBack.value = inkBack || clearInk;
+  }
+
+  /** What years and hands left on it; null: nothing, and it only waves a little (`cockle`: how much). */
+  setPast(past, cockle = 0) {
+    const { u } = this;
+    const s = u.paperSeed.value;
+    this.past = past;
+    u.tStain.value = past ? past.stain.texture : CLEAN;
+    u.tBend.value = past ? past.bend.texture : this.paper.cockle.texture;
+    if (past) u.bendAt.value.set(1 / past.W, 1 / past.H, 0, 0);
+    else u.bendAt.value.set(1 / 19, 1 / 19, s.y, s.x);
+    u.bendK.value = past ? BEND_FULL : 0.72 * cockle;
   }
 
   /** Lie on a side of the block. */

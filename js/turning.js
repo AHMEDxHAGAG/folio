@@ -98,6 +98,7 @@ export class Turning {
     if (leaf.mesh.parent) leaf.mesh.parent.remove(leaf.mesh);
     leaf.k = -1;
     leaf.setPages(null, null, null, null);
+    this.ageLeaf(leaf);
     this.pool.push(leaf);
   }
 
@@ -297,7 +298,7 @@ export class Turning {
       this.jumpBlock = new Jump(this.model.mats.edge);
       this.model.group.add(this.jumpBlock.edges.mesh);
     }
-    this.jumpBlock.start(a, b, dir, T, count, this.flex);
+    this.jumpBlock.start(a, b, dir, T, count, this.flex, dir > 0 ? s0 : s0 - 1);
     this.fan = {
       s0,
       s1,
