@@ -199,7 +199,8 @@ export class Gestures {
         return;
       }
     }
-    this.gesture = { mode: 'pending', hit, zoomed, quiet, far };
+    const take = zoomed && !this.fan ? this.takeAt(e.clientX, e.clientY) : 0;
+    this.gesture = { mode: 'pending', hit, zoomed, quiet, take, far: take ? STILL.touch : far };
   }
 
 
@@ -297,7 +298,12 @@ export class Gestures {
     const gone = Math.hypot(dx, dy);
     if (g.mode === 'pending' && g.hand && !g.zoomed && now - p.t0 > HAND.soon) g.mode = 'none';
     if (g.mode === 'pending' && gone > g.far) {
-      if (g.zoomed) this.startPan(g, p.x0 + (dx / gone) * g.far, p.y0 + (dy / gone) * g.far);
+      // (beside the print, a drag toward the spine takes the page, as its edge does with the whole book in view)
+      if (g.take && dx * g.take < 0 && Math.abs(dx) > Math.abs(dy) * 0.8 && this.startDrag(g.take, p.x0, p.y0, this.beyond(p.x0, p.y0))) {
+        clearTimeout(this.holdT);
+        g.mode = 'turn';
+        this.updateDrag(e.clientX, e.clientY);
+      } else if (g.zoomed) this.startPan(g, p.x0 + (dx / gone) * g.far, p.y0 + (dy / gone) * g.far);
       else if (Math.abs(dx) > Math.abs(dy) * 0.8 && !this.fan) {
         const dir = dx < 0 ? +1 : -1;
         if (this.across(dir)) this.startSlide(g);
@@ -318,6 +324,12 @@ export class Gestures {
       this.seen();
       this.app.invalidate();
     }
+  }
+
+  /** Outside the pages: a leaf taken from there comes along as if by its edge. */
+  beyond(x, y) {
+    const bp = this.bookPoint(x, y);
+    return !bp || Math.abs(bp.x) > this.d.Wp;
   }
 
   /** Zoomed in, the page goes with the finger from (x, y) on. */

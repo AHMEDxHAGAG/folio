@@ -223,15 +223,26 @@ export class View {
     if (this.zoomed) {
       const bp = this.bookPoint(x, y);
       if (bp && Math.abs(bp.y) > this.d.Hp / 2) return bp.x < 0 ? -1 : 1;
-      if (bp) {
-        const side = bp.x < 0 ? 0 : 1;
-        const t = this.column(this.spreadPages()[side ? 'right' : 'left']);
-        const from = t ? clamp((side ? t.r : 1 - t.l) + 0.01, 0.8, 0.95) : MARGIN;
-        if (Math.abs(bp.x) > this.d.Wp * from) return side ? 1 : -1;
-      }
+      const beside = this.besideText(bp);
+      if (beside) return beside;
       return at > 1 - SIDE ? 1 : at < SIDE ? -1 : 0;
     }
     return at > 0.6 ? 1 : at < 0.4 ? -1 : 0;
+  }
+
+  /** Is a spot of the book (or null) further out than a page's print? +1 on the right, −1 on the left, else 0. */
+  besideText(bp) {
+    if (!bp) return 0;
+    const side = bp.x < 0 ? 0 : 1;
+    const t = this.column(this.spreadPages()[side ? 'right' : 'left']);
+    const from = t ? clamp((side ? t.r : 1 - t.l) + 0.01, 0.8, 0.95) : MARGIN;
+    return Math.abs(bp.x) > this.d.Wp * from ? (side ? 1 : -1) : 0;
+  }
+
+  /** Zoomed in, a drag inward from there takes the page (one on the text, up, down or outward moves the view): +1, −1 or 0. */
+  takeAt(x, y) {
+    const bp = this.bookPoint(x, y);
+    return bp && Math.abs(bp.y) < this.d.Hp / 2 + 1 ? this.besideText(bp) : 0;
   }
 
   /** The first flag wants room over the page (the last one gives it back): not while you're close, the text would move. */
