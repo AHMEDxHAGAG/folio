@@ -83,6 +83,9 @@ async function retryFailedFonts() {
   await Promise.all(jobs);
 }
 
+// with these you read on, or look closer: they don't call the bars over the text
+const READING_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ', 'PageUp', 'PageDown', '+', '=', '-', '0', 'Control', 'Shift', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
+
 class App {
   constructor() {
     this.canvas = document.getElementById('stage');
@@ -1242,20 +1245,27 @@ class App {
       /* a pointer the browser no longer tracks: carry on without capture */
     }
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-    if (this.ui.panelMode && e.pointerType !== 'mouse') this.ui.closePanel();
+    const beside = this.ui.panelMode && e.pointerType !== 'mouse'; // (a tap beside a panel closes it, and turns nothing)
+    if (beside) this.ui.closePanel();
     // a touch beside a popover closes it, and does nothing else (but a pen that comes down writes at once)
     if (this.ui.closePopovers() && !(this.reader.isOpen && this.reader.tool)) return;
-    if (this.magnifier.enabled && this.reader.isOpen && e.pointerType === 'touch' && !this.reader.tool) {
+    if (this.lens) {
+      // two fingers move and zoom the page, glass or not
+      const l = this.lens;
+      this.lens = null;
+      this.reader.pointerDown({ pointerId: l.id, pointerType: 'touch', clientX: l.x, clientY: l.y, timeStamp: e.timeStamp });
+    } else if (this.magnifier.enabled && this.reader.isOpen && e.pointerType === 'touch' && !this.reader.tool && !this.reader.pointers.size) {
       // take hold of it where the finger is; anywhere else, it comes to the finger
       const m = this.magnifier;
       const on = m.holds(e.clientX, e.clientY);
-      this.lens = { id: e.pointerId, dx: on ? m.target.x - e.clientX : 0, dy: on ? m.target.y - e.clientY : -70 };
+      this.lens = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: on ? m.target.x - e.clientX : 0, dy: on ? m.target.y - e.clientY : -70 };
       m.point(e.clientX + this.lens.dx, e.clientY + this.lens.dy);
       this.invalidate();
       return;
     }
     if (this.reader.isOpen) {
       this.reader.pointerDown(e);
+      if (beside && this.reader.gesture) this.reader.gesture.quiet = true;
       return;
     }
     const sp = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), moved: false, lx: e.clientX, ly: e.clientY, lt: performance.now(), vx: 0, vy: 0, type: e.pointerType, axis: null, lift: false };
@@ -1274,10 +1284,20 @@ class App {
   }
 
   onPointerMove(e) {
-    if (this.reader.isOpen && e.pointerType === 'mouse' && !e.buttons && (e.clientY < 80 || e.clientY > this.height - 110)) this.ui.pokeChrome();
+    if (this.reader.isOpen && e.pointerType === 'mouse' && !e.buttons) {
+      // the mouse near the top or the bottom brings the bars; while you're close to the text, only right at the edge, and if it stays
+      const near = this.reader.zoomed;
+      clearTimeout(this.edgeT);
+      if (e.clientY < (near ? 60 : 80) || e.clientY > this.height - (near ? 60 : 110)) {
+        if (near && this.ui.chromeHidden) this.edgeT = setTimeout(() => this.reader.isOpen && this.ui.pokeChrome(), 200);
+        else this.ui.pokeChrome();
+      }
+    }
     if (this.magnifier.enabled && this.reader.isOpen) {
       if (this.lens && this.lens.id === e.pointerId) {
         this.magnifier.point(e.clientX + this.lens.dx, e.clientY + this.lens.dy);
+        this.lens.x = e.clientX;
+        this.lens.y = e.clientY;
         this.invalidate();
         return;
       }
@@ -1425,7 +1445,7 @@ class App {
   onKey(e) {
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (this.reader.isOpen && !['ArrowLeft', 'ArrowRight', ' ', 'PageUp', 'PageDown'].includes(e.key)) this.ui.pokeChrome();
+    if (this.reader.isOpen && !READING_KEYS.has(e.key)) this.ui.pokeChrome();
     if (e.key === 'Escape') {
       if (this.ui.escape()) return;
       if (this.peek) return this.clearPeek();

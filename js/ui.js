@@ -250,7 +250,9 @@ export class UI {
     $('rb-prev').disabled = !s.canPrev;
     $('rb-next').disabled = !s.canNext;
     $('rb-undo').disabled = !s.undo;
-    $('rb-redo').hidden = !s.redo;
+    // (they come as a pair: were one alone, undoing would shift the other under your finger)
+    $('rb-redo').hidden = !s.undo && !s.redo;
+    $('rb-redo').disabled = !s.redo;
     this.syncTools(s.tool);
     if (this.popped && this.popped.id === 'goto') this.syncGoto();
   }

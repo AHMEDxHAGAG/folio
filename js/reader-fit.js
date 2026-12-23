@@ -35,7 +35,7 @@ export class ReaderFit {
     const W = app.width;
     const H = app.height;
     const base = app.cameraBase;
-    const key = `${W}x${H}|${base.x.toFixed(2)},${base.y.toFixed(2)},${base.z.toFixed(2)}|${(this.flags || []).length > 0}`;
+    const key = `${W}x${H}|${base.x.toFixed(2)},${base.y.toFixed(2)},${base.z.toFixed(2)}|${this.flagsUp}`;
     if (this.fitCache && this.fitCache.key === key && this.fitCache.d === d) return this.fitCache.fit;
     const tanH = Math.tan((app.camera.fov * DEG) / 2);
     const top = FULL.top;
@@ -112,7 +112,7 @@ export class ReaderFit {
     const pos = _P.copy(fit.pos).sub(anchor);
     const box = this.bookLocalBox();
     // bookmark flags stand up from the head
-    const head = (this.flags || []).length ? (FLAG.H - FLAG.STUCK + 0.15) * (d.Hc / 22.6) : 0;
+    const head = this.flagsUp ? (FLAG.H - FLAG.STUCK + 0.15) * (d.Hc / 22.6) : 0;
     let left = Infinity;
     let right = -Infinity;
     let top = Infinity;

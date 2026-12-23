@@ -9,7 +9,9 @@ const EDGE_BEYOND = 2.5;
 
 // With a tool in hand and the Pencil in use, a touch is most likely the hand that writes, coming down to rest or moving
 // on: it turns nothing by a tap or by lying on the page's edge. What it can do is what a resting hand doesn't: a swipe.
-const HAND = { palm: 90, far: 28, soon: 350 }; // px across: a palm; px, ms: a swipe has gone this far this soon
+const HAND = { palm: 90, far: 28, soon: 350, just: 600, farther: 56 }; // px across: a palm; px, ms: a swipe has gone this far this soon
+// (zoomed in, nothing can be turned by mistake: there it moves the page at any speed; just after the Pencil, further on)
+const STILL = { touch: 8, mouse: 3 }; // px: moved no further, it's a tap
 
 function penPressure(e) {
   return e.pointerType === 'pen' ? Math.max(0.02, e.pressure || 0) : null;
@@ -90,7 +92,8 @@ export class Gestures {
     const ts = e.timeStamp || performance.now();
     // palm rejection: while the Pencil writes (and a moment after), a resting hand is not a gesture
     const hand = e.pointerType === 'touch' && !!this.tool && this.app.penSeen;
-    if (hand && ((this.drawing && this.drawing.pen) || ts - this.penUpAt < 600 || Math.max(e.width || 0, e.height || 0) > HAND.palm)) return;
+    const just = hand && ts - this.penUpAt < HAND.just;
+    if (hand && ((this.drawing && this.drawing.pen) || (just && !this.zoomed) || Math.max(e.width || 0, e.height || 0) > HAND.palm)) return;
     if (e.pointerType === 'pen' && this.tool && this.phase === 'reading') {
       // the hand came down first: forget it rather than read hand + pencil as a pinch
       for (const [id, q] of this.pointers) if (q.type === 'touch') this.pointers.delete(id);
@@ -115,6 +118,7 @@ export class Gestures {
       this.releaseDrag(true);
       const [a, b] = [...this.pointers.values()];
       this.app.clearPeek();
+      if (!hand) this.holdView();
       this.gesture = {
         mode: 'pinch',
         hand,
@@ -137,8 +141,9 @@ export class Gestures {
         this.app.ui.hidePicked();
         return;
       }
-      this.dropPicked();
       quiet = true;
+      if (this.zoomed) this.app.ui.hidePicked(); // (moving about, you keep it: a tap lets go)
+      else this.dropPicked();
     }
 
     const drawing = this.tool && (e.pointerType !== 'touch' || !this.app.penSeen);
@@ -162,8 +167,9 @@ export class Gestures {
     }
 
     const { zoomed } = this;
+    const far = hand ? (just ? HAND.farther : HAND.far) : e.pointerType === 'mouse' && zoomed ? STILL.mouse : STILL.touch;
     if (hand) {
-      this.gesture = { mode: 'pending', zoomed, hand, quiet };
+      this.gesture = { mode: 'pending', zoomed, hand, quiet, far };
       return;
     }
     if (this.flights.length && !zoomed && !this.fan) {
@@ -193,7 +199,7 @@ export class Gestures {
         return;
       }
     }
-    this.gesture = { mode: 'pending', hit, zoomed, quiet };
+    this.gesture = { mode: 'pending', hit, zoomed, quiet, far };
   }
 
 
@@ -218,10 +224,16 @@ export class Gestures {
       const [a, b] = [...this.pointers.values()];
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
       const z1 = clamp((g.z0 * dist) / g.d0, 0.85, 4);
+      if (z1 === 4) g.d0 = (g.z0 * dist) / 4; // (as close as it goes: back out from here, at once)
       const mx = (a.x + b.x) / 2;
       const my = (a.y + b.y) / 2;
       if (g.hand && Math.max(Math.abs(dist - g.d0), Math.hypot(mx - g.mx, my - g.my)) < HAND.far) return;
-      g.hand = false;
+      if (g.hand) {
+        // begun in earnest: from here
+        g.hand = false;
+        this.holdView();
+        Object.assign(g, { d0: dist || 1, z0: this.zoomTarget, mx, my, pan0: this.panTarget.clone() });
+      }
       this.zoomAround(g.mx, g.my, g.z0, z1, g.pan0);
       // two-finger drag pans too
       const wpp = this.worldPerPx(z1);
@@ -282,12 +294,11 @@ export class Gestures {
     }
     const dx = e.clientX - p.x0;
     const dy = e.clientY - p.y0;
-    if (g.mode === 'pending' && g.hand && now - p.t0 > HAND.soon) g.mode = 'none';
-    if (g.mode === 'pending' && Math.hypot(dx, dy) > (g.hand ? HAND.far : 8)) {
-      if (g.zoomed) {
-        g.mode = 'pan';
-        g.pan0 = this.panTarget.clone();
-      } else if (Math.abs(dx) > Math.abs(dy) * 0.8 && !this.fan) {
+    const gone = Math.hypot(dx, dy);
+    if (g.mode === 'pending' && g.hand && !g.zoomed && now - p.t0 > HAND.soon) g.mode = 'none';
+    if (g.mode === 'pending' && gone > g.far) {
+      if (g.zoomed) this.startPan(g, p.x0 + (dx / gone) * g.far, p.y0 + (dy / gone) * g.far);
+      else if (Math.abs(dx) > Math.abs(dy) * 0.8 && !this.fan) {
         const dir = dx < 0 ? +1 : -1;
         if (this.across(dir)) this.startSlide(g);
         else if (this.startDrag(dir, p.x0, p.y0, true)) {
@@ -301,11 +312,20 @@ export class Gestures {
     if (g.mode === 'slide') this.slide(g, dx);
     if (g.mode === 'pan') {
       const wpp = this.worldPerPx(this.zoomTarget);
-      this.panTarget.x = g.pan0.x - dx * wpp;
-      this.panTarget.y = g.pan0.y + dy * wpp;
+      this.panTarget.x = g.pan0.x - (e.clientX - g.x) * wpp;
+      this.panTarget.y = g.pan0.y + (e.clientY - g.y) * wpp;
       this.clampPan();
+      this.seen();
       this.app.invalidate();
     }
+  }
+
+  /** Zoomed in, the page goes with the finger from (x, y) on. */
+  startPan(g, x, y) {
+    clearTimeout(this.holdT);
+    if (!this.nearing) this.holdView();
+    Object.assign(g, { mode: 'pan', x, y, pan0: this.panTarget.clone() });
+    if (!this.tool) this.app.canvas.style.cursor = 'grabbing';
   }
 
 
@@ -339,10 +359,21 @@ export class Gestures {
     }
     if (g && g.mode === 'pinch') {
       if (this.pointers.size < 2) {
-        this.gesture = this.pointers.size ? { mode: 'none' } : null;
+        this.gesture = null;
         this.settleView();
+        if (this.picked) this.offerPicked();
+        // the finger that stays goes on moving the page
+        const [q] = this.pointers.values();
+        if (q) {
+          this.gesture = { mode: 'none' };
+          if (this.zoomed && !g.hand) this.startPan(this.gesture, q.x, q.y);
+        }
       }
       return;
+    }
+    if (g && g.mode === 'pan') {
+      if (this.picked) this.offerPicked();
+      if (p.type === 'mouse') this.mouseHover(p.x, p.y);
     }
     if (g && g.mode === 'catch') {
       // let go before it was taken: they fly on, and a quick tap still does what a tap does
@@ -364,6 +395,7 @@ export class Gestures {
     }
     if (g && g.mode === 'pending' && e.type !== 'pointercancel') {
       const quick = (e.timeStamp || performance.now()) - p.t0 < this.app.tapMs;
+      this.dropPicked();
       if (quick && !g.hand && !g.quiet) this.tap(p.x0, p.y0, p.type, e.timeStamp);
     }
     if (!this.pointers.size) this.gesture = null;
@@ -379,17 +411,14 @@ export class Gestures {
       return;
     }
     this.app.clearPeek();
-    const W = this.app.width;
     const now = at || performance.now();
-    const zone = x / W;
-    const { zoomed } = this;
     // Twice on the text: closer, or back. The first tap has been answered already (nobody waits for a page to turn), so
     // the second takes that back. In the outer margins every tap turns, however fast they come; and so it does while
     // pages are flying over one after another.
     const last = this.lastTap;
     const near = now - last.t < this.app.tapMs * 0.75 && Math.hypot(x - last.x, y - last.y) < 40;
     const alone = this.flights.length === (last.turned ? 1 : 0) && (!last.turned || this.flights[0] === last.turned);
-    if (near && alone && !this.inMargin(x, y, zoomed)) {
+    if (near && alone && !this.inMargin(x, y)) {
       this.lastTap = { t: 0, x: 0, y: 0 };
       if (last.turned) this.layBack(last.turned);
       if (last.bars) this.app.ui.toggleChrome();
@@ -399,14 +428,15 @@ export class Gestures {
     const n = this.flights.length;
     this.lastTap = { t: now, x, y, turned: null, bars: false };
     let dir = 0;
-    if (type === 'mouse') {
-      // click a page: right page → forward, left page → back
+    if (type === 'mouse' && !this.zoomed && !this.solo) {
+      // click a page, or beside the book: on the right → forward, on the left → back
       const hit = this.hitPage(x, y);
+      const bp = !hit && this.bookPoint(x, y);
       if (hit) dir = hit.front ? 1 : -1;
+      else if (bp && Math.abs(bp.x) > this.d.Wp) dir = Math.sign(bp.x);
     } else {
-      const edge = zoomed ? 0.1 : 0.4;
-      dir = zone > 1 - edge ? 1 : zone < edge ? -1 : 0;
-      if (!dir) {
+      dir = this.turnAt(x, y);
+      if (!dir && type !== 'mouse') {
         this.app.ui.toggleChrome(); // the middle of the page: the bars, on or off
         this.lastTap.bars = true;
       }
@@ -416,9 +446,10 @@ export class Gestures {
     if (this.flights.length > n) this.lastTap.turned = this.flights[n];
   }
 
-  /** The outer fifth of a page and beyond (zoomed in: of the screen), where a tap only ever turns. */
-  inMargin(x, y, zoomed) {
-    if (zoomed || this.solo) return Math.abs(x / this.app.width - 0.5) > 0.4;
+  /** The outer fifth of a page and beyond, where a tap only ever turns (one page in view: of the screen). */
+  inMargin(x, y) {
+    if (this.zoomed) return this.turnAt(x, y) !== 0;
+    if (this.solo) return Math.abs(x / this.app.width - 0.5) > 0.4;
     const bp = this.bookPoint(x, y);
     return !bp || Math.abs(bp.x) > this.d.Wp * 0.8;
   }
@@ -453,7 +484,8 @@ export class Gestures {
         h.gv = gv;
       } else h.target = 0;
     }
-    this.app.canvas.style.cursor = this.tool ? 'crosshair' : h.target > 0 ? 'grab' : 'default';
+    // (zoomed in, it says what a click does: on the text it takes hold of the page, beside it it turns)
+    this.app.canvas.style.cursor = this.tool ? 'crosshair' : this.zoomed ? (this.turnAt(x, y) ? 'pointer' : 'grab') : h.target > 0 ? 'grab' : 'default';
   }
 
 
@@ -466,10 +498,11 @@ export class Gestures {
       return;
     }
     if (this.zoomed) {
-      const wpp = this.worldPerPx(this.zoomTarget);
+      const wpp = this.worldPerPx(this.zoomTarget) * (e.deltaMode === 1 ? 40 : 1);
       this.panTarget.x += e.deltaX * wpp;
       this.panTarget.y -= e.deltaY * wpp;
       this.clampPan();
+      this.seen();
       this.app.invalidate();
       return;
     }
