@@ -5,6 +5,16 @@ import { LeafMesh } from './airleaf.js';
 import { blankWhite, clearInk, leafUniforms, makePageMaterial } from './bookmats.js';
 import { BEND_FULL, CLEAN } from './years.js';
 
+/** How far off a sheet was laid (−1 … 1, mostly little): the same for a leaf every time. */
+function off(k, n) {
+  const r = (m) => {
+    let h = Math.imul((k + 1) * 31 + m, 0x9e3779b1);
+    h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+    return ((h ^ (h >>> 13)) >>> 0) / 2 ** 32;
+  };
+  return r(2 * n) + r(2 * n + 1) - 1;
+}
+
 export class Leaf extends LeafMesh {
   constructor(paper) {
     const u = leafUniforms();
@@ -26,6 +36,7 @@ export class Leaf extends LeafMesh {
     this.k = k;
     this.key = '';
     this.u.paperSeed.value.set((k * 0.6180339) % 1, (k * 0.4142136 + 0.37) % 1);
+    this.u.laid2.value.set(off(k, 1), off(k, 2), off(k, 3));
   }
 
   setPages(front, back, inkFront, inkBack) {

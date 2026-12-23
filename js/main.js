@@ -22,7 +22,7 @@ import { COVER_V, coverCut, judgeCover } from './cover.js';
 import { GROUPS, ORDERS, layout as arrangeLayout, sortBooks, loadShelves, saveShelves, reconcileShelves, newShelfId, seedManualOrder, orderBetween } from './arrange.js';
 import { chooseLook, hexToRgb, luminance } from './textures.js';
 import { PaperMaps } from './papermaps.js';
-import { reliefOf, resolvePaper, loadLibraryPaper, saveLibraryPaper, loadLivingWear, saveLivingWear } from './paper.js';
+import { fromType, reliefOf, resolvePaper, loadLibraryPaper, saveLibraryPaper, loadLivingWear, saveLivingWear, loadStrongThrough, saveStrongThrough } from './paper.js';
 import { clamp, lerp } from './anim.js';
 
 const DEG = Math.PI / 180;
@@ -100,6 +100,7 @@ class App {
     this.marks = new Map();
     this.libraryPaper = loadLibraryPaper(); // the paper of every book that hasn't one of its own
     this.livingWear = loadLivingWear(); // books wear as you read them (an option in Settings)
+    this.strongThrough = loadStrongThrough(); // the other side's print shows more than it would (another)
     this.handledCache = new WeakMap();
     this.theme = WALLS.some((w) => w.key === pref('theme', 'light')) ? pref('theme', 'light') : 'light';
     this.dirty = 3;
@@ -505,6 +506,8 @@ class App {
     return resolvePaper(meta.paper || this.libraryPaper, {
       scanTone: meta.pageTone || null,
       lived: this.livingWear ? this.livedWear(meta) : 0,
+      type: fromType(meta),
+      strong: this.strongThrough,
     });
   }
 
@@ -536,6 +539,13 @@ class App {
     saveLivingWear(this.livingWear);
     if (this.reader.isOpen) this.reader.applyPaper();
     this.repaper();
+  }
+
+  setStrongThrough(on) {
+    this.strongThrough = !!on;
+    saveStrongThrough(this.strongThrough);
+    if (this.reader.isOpen) this.reader.applyPaper();
+    this.invalidate();
   }
 
   /** Papers changed: page blocks recoloured, and books whose paper got thicker or thinner rebuilt. */

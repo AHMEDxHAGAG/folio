@@ -184,7 +184,7 @@ export function paperUniforms(paper) {
       paperRough: { value: 0.86 },
       pagePaper: { value: new THREE.Color(1, 1, 1) }, // a scan's own paper colour: what shows through is its ink, not that
       pageSize: { value: new THREE.Vector2(15, 22.6) }, // cm, so marks keep their physical size
-      showThrough: { value: 0.24 }, // how much the far side's print darkens this side at rest
+      showThrough: { value: 0.055 }, // how much the far side's print darkens this side at rest
       transmit: { value: 0.34 }, // diffuse transmittance of the sheet
       reliefK: { value: new THREE.Vector2(0.13, 0.03) }, // full tilt of the fibres' relief, and of the broader one
       cloudK: { value: 0.4 }, // how much thicker the pulp lies at the most than at the least
@@ -193,6 +193,9 @@ export function paperUniforms(paper) {
       // the print (paper.js, `ink`): how far light runs sideways in the paper (cm), how much of it does, how raggedly
       // the ink runs along the fibres (cm), how deep the letters are pressed in (cm)
       printK: { value: new THREE.Vector4(0.014, 0.6, 0.004, 0) },
+      // the other side's print (paper.js, `through`), all in cm: how far light spreads on its way through the sheet, how
+      // far letters pressed in over there stand out here, how far off the two sides may lie
+      throughK: { value: new THREE.Vector3(0.012, 0, 0.055) },
       // … what its black gives back, how much of the pits it misses, how unevenly it lies, how much it shines
       inkBlack: { value: new THREE.Vector4(0.045, 0.2, 0.3, 0.3) },
       glossMottle: { value: 0 }, // coated paper: glossier on the coating's peaks, duller in its hollows
@@ -209,6 +212,7 @@ export function leafUniforms() {
     inkFront: { value: clearInk },
     inkBack: { value: clearInk },
     paperSeed: { value: new THREE.Vector2() }, // every sheet is cut from a different part of the roll
+    laid2: { value: new THREE.Vector3() }, // … and was laid on a little off for its second side: right, up, turned (−1 … 1)
     tStain: { value: CLEAN }, // what years and hands left on it (years.js) …
     tBend: { value: CLEAN }, // … how it is waved, creased and frayed: a new one, only waved
     bendAt: { value: new THREE.Vector4(1, 1, 0, 0) },
@@ -225,7 +229,8 @@ export { blankWhite };
  * otherwise it lies on the block, in the light worked out for the open book (lightfield.js). What makes it read as
  * paper rather than a screen:
  *  - the print is ink on it, not black light: see `printed`;
- *  - show-through: the other side's print, mirrored, a hair soft and never quite in register;
+ *  - show-through: the other side's print, mirrored, softened by the sheet, as nearly in register as that printing was;
+ *  - its relief: type presses letters in, and they stand out on the back; offset leaves the sheet flat;
  *  - light through the sheet, filtered by both prints and the pulp's cloudiness;
  *  - the surface: fibres and tooth, simulated (tools/textures/paper.py) and a slow cockle, picked out by
  *    wherever the light really comes from;
@@ -270,6 +275,7 @@ uniform sampler2D paperNear;
 uniform sampler2D paperFar;
 ${LEAF_YEARS_GLSL}
 uniform vec2 paperSeed;
+uniform vec3 laid2;
 uniform vec3 paperTint;
 uniform vec3 pagePaper;
 uniform vec2 pageSize;
@@ -281,6 +287,7 @@ uniform float cloudK;
 uniform float grainK;
 uniform float inkK;
 uniform vec4 printK;
+uniform vec3 throughK;
 uniform vec4 inkBlack;
 uniform float glossMottle;
 uniform float laidK;
@@ -348,6 +355,23 @@ vec3 airLight(float ch, vec3 n, vec3 n0) {
   vec3 e = d.rgb * (1.0 + 0.45 * dot(n - n0, keyDir));
   return e + keyE * keyK * (broad(dot(n, keyDir)) * w.x * nearer(vP)) + bothLamps(flameOn(flameP0, flame0, n, w.y) + off.x * flame0, flameOn(flameP1, flame1, n, w.z) * shadeAtLamp(vP) * beamAt(vP) + off.y * flame1);
 }
+// Where there's ink, for the relief: a scan's grain and stains press nothing in.
+vec4 inkAt(vec4 lum) {
+  return smoothstep(vec4(0.2), vec4(0.75), 1.0 - lum);
+}
+float lump(vec2 p) {
+  vec2 i = floor(p), f = p - i;
+  f *= f * (3.0 - 2.0 * f);
+  vec4 h = fract((vec4(i.x, i.x + 1.0, i.x, i.x + 1.0) * 0.1031 + 0.7) * (vec4(i.y, i.y, i.y + 1.0, i.y + 1.0) * 0.1137 + 1.3) * 43.17);
+  h = fract(h * (h + 33.33) * 7.13);
+  return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+}
+// How hard the type bore on this spot of the sheet (0 … 1): never evenly. The packing under it was thicker here and
+// there, some types stood a hair higher, some sheets took more: whole lines show on the back, the next are gone, words break off.
+float bore(vec2 pcm) {
+  float n = 0.55 * lump(pcm / vec2(3.4, 1.9) + 19.0 * paperSeed) + 0.45 * lump(pcm / vec2(0.9, 0.55) + 41.0 * paperSeed.yx);
+  return smoothstep(0.42, 0.74, n + 0.16 * (fract(paperSeed.x * 17.0) - 0.5));
+}
 // The print at uv, as ink on this paper: how much of the paper's light it lets back (0 … 1). press: which way the paper
 // slopes where the letters are pressed into it.
 //  - Light goes into paper beside a letter and comes out up to a fifth of a millimetre further on, and some of it
@@ -375,7 +399,11 @@ vec3 printed(sampler2D map, vec2 uv, vec3 fibres, float pulp, out vec2 press) {
   vec3 b = textureLod(map, uv - vec2(e.x, 0.0), lod).rgb / pagePaper;
   vec3 c = textureLod(map, uv + vec2(0.0, e.y), lod).rgb / pagePaper;
   vec3 d = textureLod(map, uv - vec2(0.0, e.y), lod).rgb / pagePaper;
-  press = -printK.w / (2.0 * r) * vec2(a.g - b.g, c.g - d.g);
+  press = vec2(0.0);
+  if (printK.w > 0.0) {
+    vec4 k = inkAt(vec4(a.g, b.g, c.g, d.g));
+    press = printK.w / (2.0 * r) * vec2(k.x - k.y, k.z - k.w);
+  }
   vec3 round4 = 0.25 * (a + b + c + d);
   vec3 clear = max(max(max(a, b), max(c, d)), max(m, vec3(0.001)));
   // small print, its strokes no wider than a pixel or two: drawn as crisply as the screen can, and as dark as the eye
@@ -463,10 +491,10 @@ void main() {
   }
 #endif
   float thin = 1.0 - cloudK * (pulp.b - 0.5);
-  // the print, and the other side's showing through, never quite in register (1–2 mm off, a hair skewed)
-  float regX = front ? ouv.x : puv.x;
-  float reg = 0.004 + 0.004 * paperSeed.x + (regX - 0.5) * (paperSeed.y - 0.5) * 0.006;
-  vec2 sUv = ouv + vec2(0.0, front ? reg : -reg);
+  // the print, and where the other side's lies behind it: every sheet was laid on a little differently for its second
+  // side, up or down, left or right, a hair turned
+  vec2 slip = throughK.z * (laid2.xy + 0.03 * laid2.z * vec2(0.5 * pageSize.y - pcm.y, pcm.x - 0.5 * pageSize.x));
+  vec2 sUv = ouv + vec2(slip.x, front ? -slip.y : slip.y) / pageSize;
   vec2 along = (fibres.xy - 0.5) * 2.0 * printK.z / pageSize;
   vec2 press;
   vec3 pg;
@@ -479,9 +507,47 @@ void main() {
   pg *= pagePaper;
   float seen = smoothstep(0.032, 0.016, length(fwidth(pcm))); // (from far off the fibres can't be told apart)
   vec4 ink = front ? written(inkFront, puv, fibres, pulp.b, seen) : written(inkBack, puv, vec3(1.0 - fibres.x, fibres.yz), pulp.b, seen);
-  vec2 s1 = sUv + vec2(0.0005, 0.0003);
-  vec2 s2 = sUv - vec2(0.0004, 0.0005);
-  vec3 far = front ? 0.5 * (texture2D(mapBack, s1, 0.6).rgb + texture2D(mapBack, s2, 0.6).rgb) : 0.5 * (texture2D(mapFront, s1, 0.6).rgb + texture2D(mapFront, s2, 0.6).rgb);
+  // (four looks around the spot: what light makes of the print on its way through)
+  float dot2 = max(length(dFdx(pcm)), length(dFdy(pcm)));
+  float ro = max(throughK.x, 0.5 * dot2);
+  vec2 ox = vec2(ro / pageSize.x, 0.0), oy = vec2(0.0, ro / pageSize.y);
+  vec3 f0, f1, f2, f3;
+  if (front) {
+    float lod = log2(0.8 * ro * float(textureSize(mapBack, 0).y) / pageSize.y);
+    f0 = textureLod(mapBack, sUv + ox, lod).rgb;
+    f1 = textureLod(mapBack, sUv - ox, lod).rgb;
+    f2 = textureLod(mapBack, sUv + oy, lod).rgb;
+    f3 = textureLod(mapBack, sUv - oy, lod).rgb;
+  } else {
+    float lod = log2(0.8 * ro * float(textureSize(mapFront, 0).y) / pageSize.y);
+    f0 = textureLod(mapFront, sUv + ox, lod).rgb;
+    f1 = textureLod(mapFront, sUv - ox, lod).rgb;
+    f2 = textureLod(mapFront, sUv + oy, lod).rgb;
+    f3 = textureLod(mapFront, sUv - oy, lod).rgb;
+  }
+  vec3 far = 0.25 * (f0 + f1 + f2 + f3);
+  if (throughK.y > 0.0) {
+    float hard = bore(pcm);
+    press *= mix(0.4, 1.0, hard);
+    if (hard > 0.004) {
+      // (through the sheet a letter comes out as a soft swelling, without its edges: looks further apart, and wider)
+      float rs = max(0.017, 0.65 * dot2);
+      vec2 sx = vec2(rs / pageSize.x, 0.0), sy = vec2(0.0, rs / pageSize.y);
+      vec4 k;
+      if (front) {
+        float lod = log2(rs * float(textureSize(mapBack, 0).y) / pageSize.y);
+        k = vec4(textureLod(mapBack, sUv + sx, lod).g, textureLod(mapBack, sUv - sx, lod).g, textureLod(mapBack, sUv + sy, lod).g, textureLod(mapBack, sUv - sy, lod).g);
+      } else {
+        float lod = log2(rs * float(textureSize(mapFront, 0).y) / pageSize.y);
+        k = vec4(textureLod(mapFront, sUv + sx, lod).g, textureLod(mapFront, sUv - sx, lod).g, textureLod(mapFront, sUv + sy, lod).g, textureLod(mapFront, sUv - sy, lod).g);
+      }
+      k = smoothstep(vec4(0.08), vec4(0.6), 1.0 - k / pagePaper.g);
+      // (looking that far apart halves its slopes, which is given back here. Mirrored: what rises to its right falls to
+      // ours; and what is pressed in there stands out here)
+      vec2 out2 = hard * throughK.y / rs * vec2(k.x - k.y, k.z - k.w);
+      press += front ? vec2(out2.x, -out2.y) : -out2;
+    }
+  }
   vec4 oInk = front ? texture2D(inkBack, sUv) : texture2D(inkFront, sUv);
   far = min(vec3(1.0), far / pagePaper) * mix(vec3(1.0), oInk.rgb, oInk.a); // (a scan's yellowed paper isn't ink)
   vec3 ghost = mix(far, vec3(dot(far, vec3(0.2126, 0.7152, 0.0722))), 0.35); // colour is muted by the fibres
