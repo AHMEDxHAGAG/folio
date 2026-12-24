@@ -4,6 +4,8 @@
 //   near    the fibres, a 6.4 cm square: which way the surface tilts (RG), how high it stands (B)
 //   far     what is broader than a millimetre, 20.5 cm: its tilt (RG), how thick the pulp lies (B), flecks (A: 1 none)
 //   cockle  the slow waves a sheet dries into, 19 cm: their tilt (RG)
+// What was written on before paper, and by whom paper wasn't left white (tools/blender/skins.py), has two pictures: a finer
+// one of its height, and one of its colour (`skin`).
 // What age and hands do to it is in years.js.
 
 import * as THREE from 'three';
@@ -15,7 +17,8 @@ export const FAR_CM = 20.5;
 const VERT = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const NEAR = `uniform highp sampler2D src;
 uniform vec2 k;
-float h(ivec2 p) { return texelFetch(src, ivec2((p.x + 1024) % 1024, (p.y + 1024) % 1024), 0).r; }
+uniform float left;
+float h(ivec2 p) { return texelFetch(src, ivec2((p.x + 1024) % 1024 + int(left), (p.y + 1024) % 1024), 0).r; }
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec2 s = vec2(h(p + ivec2(1, 0)) - h(p - ivec2(1, 0)), h(p + ivec2(0, 1)) - h(p - ivec2(0, 1)));
@@ -38,6 +41,19 @@ void main() {
   vec2 f = q - vec2(i);
   vec3 s = mix(mix(sheet(i), sheet(i + ivec2(1, 0)), f.x), mix(sheet(i + ivec2(0, 1)), sheet(i + ivec2(1, 1)), f.x), f.y);
   gl_FragColor = vec4(s, texelFetch(src, ivec2(gl_FragCoord.xy) + ivec2(1024, 0), 0).r);
+}`;
+// (a skin's: 2048 x 2048 of height, beside it the near one and, under that, how much light gets through)
+const SKIN = `uniform highp sampler2D src;
+uniform vec2 k;
+float h(ivec2 p) { return texelFetch(src, ivec2((p.x + 2048) % 2048, (p.y + 2048) % 2048), 0).r; }
+float thick(ivec2 p) { return texelFetch(src, ivec2((p.x + 1024) % 1024 + 2048, (p.y + 1024) % 1024 + 1024), 0).r; }
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec2 q = gl_FragCoord.xy * 0.5 - 0.5;
+  ivec2 i = ivec2(floor(q));
+  vec2 f = q - vec2(i);
+  float t = mix(mix(thick(i), thick(i + ivec2(1, 0)), f.x), mix(thick(i + ivec2(0, 1)), thick(i + ivec2(1, 1)), f.x), f.y);
+  gl_FragColor = vec4(0.5 + k.y * vec2(h(p + ivec2(1, 0)) - h(p - ivec2(1, 0)), h(p + ivec2(0, 1)) - h(p - ivec2(0, 1))), t, 1.0);
 }`;
 // waves of several lengths, their crests mostly along the grain (up the page)
 const COCKLE = `float r(vec2 p, vec2 n) { p = mod(p, n); return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -70,6 +86,7 @@ export class PaperMaps {
     this.far = map(512);
     this.cockle = map(256);
     this.pictures = new Map(); // the last few types' pictures, decoded
+    this.skin = { value: null }; // the colour of a skin, a texture
     this.type = null; // what the maps hold
     this.want = 'wove';
     this.cam = new THREE.Camera();
@@ -84,9 +101,15 @@ export class PaperMaps {
     let p = this.pictures.get(type);
     this.pictures.delete(type);
     p ||= (async () => {
-      const img = new Image();
-      img.src = `assets/paper/${type}.webp`;
-      await img.decode();
+      const load = async (name) => {
+        const img = new Image();
+        img.src = `assets/paper/${name}.webp`;
+        await img.decode();
+        return img;
+      };
+      if (!this.relief(type).mean) return load(type);
+      const [img, skin] = await Promise.all([load(type), load(type + '-skin')]);
+      img.skin = skin;
       return img;
     })();
     this.pictures.set(type, p);
@@ -108,8 +131,8 @@ export class PaperMaps {
     this.want = type;
     if (this.type === type) return;
     try {
-      const img = (await this.picture(type)) || (await this.picture('wove'));
-      if (this.want === type) this.make(type, img);
+      const own = await this.picture(type);
+      if (this.want === type) this.make(own ? type : 'wove', own || (await this.picture('wove')));
     } catch {
       /* (no picture: the pages stay smooth) */
     }
@@ -142,10 +165,21 @@ export class PaperMaps {
     const r = this.relief(type);
     // (full value of a tilt: 4.2 of its standard deviations)
     const k = new THREE.Vector2((0.5 * r.near) / (125 * 4.2 * r.slopeNear), (0.5 * r.far) / (800.8 * 4.2 * r.slopeFar));
-    const n = r.flecks ? 1024 : 512;
+    if (this.skin.value) this.skin.value.dispose();
+    this.skin.value = null;
+    if (img.skin) {
+      k.y = (0.5 * r.far) / (200.2 * 4.2 * r.slopeFar);
+      const t = (this.skin.value = new THREE.Texture(img.skin));
+      t.flipY = false;
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = this.near.texture.anisotropy;
+      t.needsUpdate = true;
+    }
+    const n = img.skin ? 2048 : r.flecks ? 1024 : 512;
     if (this.far.width !== n) this.far.setSize(n, n);
-    this.pass(NEAR, { src: { value: src }, k: { value: k } }, this.near);
-    this.pass(FAR, { src: { value: src }, k: { value: k }, size: { value: n } }, this.far);
+    this.pass(NEAR, { src: { value: src }, k: { value: k }, left: { value: img.skin ? 2048 : 0 } }, this.near);
+    this.pass(img.skin ? SKIN : FAR, { src: { value: src }, k: { value: k }, size: { value: n } }, this.far);
     src.dispose();
     this.type = type;
     this.changed();

@@ -9,7 +9,7 @@ import * as notes from './textstore.js';
 
 // ------------------------------------------------------------------ the way words are compared
 const LIKE = { ς: 'σ', v: 'u', j: 'i', ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ı: 'i' };
-const GONE = /[\p{M}\p{Sk}\u00ad\u2010\u2011¬\-'’‘ʼʹ′`´"“”„«»]/u;
+const GONE = /[\p{M}\p{Sk}\p{Cf}\u00ad\u2010\u2011¬\-'’‘ʼʹ′`´"“”„«»]/u;
 const folded = new Map();
 /** One character as it is compared: '' for what doesn't count. */
 function foldChar(c) {
@@ -26,6 +26,9 @@ function foldChar(c) {
   return f;
 }
 
+// (Chinese runs on from line to line without a space)
+const LONG = /([\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uff60]) *\n *(?=[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uff60])/g;
+const HAN = /[\u3000-\u303f\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uff60]/;
 /** A text as it is compared, and for each of its characters where it came from: { f, at }. */
 export function fold(s) {
   let f = '';
@@ -34,8 +37,8 @@ export function fold(s) {
   let broken = false; // the last thing was a hyphen
   for (let i = 0; i < s.length; ) {
     const c = String.fromCodePoint(s.codePointAt(i));
-    if (c === '\n' && broken) {
-      i += 1; // a word broken at the line's end goes on
+    if (c === '\n' && (broken || (HAN.test(s[i - 1] || '') && HAN.test(s[i + 1] || '')))) {
+      i += 1; // a word broken at the line's end goes on, and so does Chinese
       continue;
     }
     const x = foldChar(c);
@@ -58,7 +61,7 @@ export function fold(s) {
 export const foldQuery = (q) => fold(q).f.trimEnd();
 
 /** Text as it is copied: a word broken at a line's end whole again, the lines run on. */
-export const plain = (s) => s.replace(/(\p{L})[-\u2010\u00ad¬]\n(?=\p{Ll})/gu, '$1').replace(/\s*\n\s*/g, ' ').replace(/ {2,}/g, ' ').trim();
+export const plain = (s) => s.replace(/(\p{L})[-\u2010\u00ad¬]\n(?=\p{Ll})/gu, '$1').replace(/\u00ad\n/g, '').replace(/[\u00ad\u2060]/g, '').replace(LONG, '$1').replace(/\s*\n\s*/g, ' ').replace(/ {2,}/g, ' ').trim();
 
 // ------------------------------------------------------------------ a page's words
 let ruler = null;
@@ -85,6 +88,17 @@ export async function readPage(doc, n, place = 0) {
   const page = await doc.getPage(n);
   const { items, styles } = await page.getTextContent();
   const vp = page.getViewport({ scale: 1 });
+  let down = 0;
+  let all = 0;
+  for (const it of items) {
+    const k = it.str.trim().length;
+    all += k;
+    if (styles[it.fontName] && styles[it.fontName].vertical) down += k;
+  }
+  if (down > 0.5 * all) {
+    page.cleanup();
+    return readColumns(items, styles, vp, place);
+  }
   let sx = 1 / vp.width;
   let sy = 1 / vp.height;
   let ox = 0;
@@ -105,6 +119,7 @@ export async function readPage(doc, n, place = 0) {
   const xe = [];
   const lines = [];
   let L = null;
+  let big = null;
   const add = (s, a, b) => {
     for (let i = 0; i < s.length; i++) {
       xs.push(a);
@@ -116,10 +131,14 @@ export async function readPage(doc, n, place = 0) {
     if (!L) return;
     L.b = str.length;
     if (str.slice(L.a).trim()) lines.push(L);
+    // (a large initial begins the word that goes on beside it)
+    big = L.b - L.a < 3 && /^\p{Lu}\u00ad?$/u.test(str.slice(L.a)) ? L : null;
     add('\n', L.x1, L.x1);
     L = null;
   };
   for (const it of items) {
+    // (type/compose.js: a soft hyphen before the last letter says that the word goes on in the next line)
+    if (/\u00ad.$/u.test(it.str)) it.str = it.str.replace(/\u00ad(.)$/u, '$1\u00ad');
     if (!it.str) {
       if (it.hasEOL) close();
       continue;
@@ -133,13 +152,19 @@ export async function readPage(doc, n, place = 0) {
     if (L) {
       const same = Math.abs(base - L.by) < 0.5 * Math.max(h, L.hy) && x0 > L.px - 0.6 * L.hy && x0 < L.px + 2.6 * Math.max(h, L.hy) && !turned && !L.turned;
       if (!same) close();
-      else if (x0 - L.px > 0.16 * Math.min(h, L.hy) && !/\s$/.test(str) && !/^\s/.test(it.str)) add(' ', ox + L.px * sx, ox + x0 * sx);
+      else if (x0 - L.px > 0.16 * Math.min(h, L.hy) && !/[\s\u00ad]$/.test(str) && !/^\s/.test(it.str)) add(' ', ox + L.px * sx, ox + x0 * sx);
     }
     if (!it.str.trim()) {
-      if (L) add(it.str, ox + x0 * sx, ox + x1 * sx);
+      if (L && !/\u00ad$/.test(str)) add(it.str, ox + x0 * sx, ox + x1 * sx);
       if (it.hasEOL) close();
       continue;
     }
+    if (!L && big && big.hy > 1.7 * h && x0 - big.px < 1.2 * h && x0 > big.px - 0.3 * big.hy && /^\p{L}/u.test(it.str)) {
+      str = str.slice(0, -1);
+      xs.pop();
+      xe.pop();
+    }
+    big = L ? big : null;
     if (!L) L = { a: str.length, b: 0, x0: Infinity, x1: 0, y0: Infinity, y1: 0, base: 0, h: 0, by: base, hy: h, px: x1, turned };
     const st = styles[it.fontName] || {};
     const up = Math.min(0.95, Math.max(0.68, st.ascent || 0.8));
@@ -177,7 +202,105 @@ export async function readPage(doc, n, place = 0) {
   return { str, xs, xe, lines, place };
 }
 
-const LETTER = /[\p{L}\p{M}\p{N}\p{Sk}'’ʼ]/u;
+/**
+ * A page of Chinese in columns, from the right to the left, its small remarks in two rows. The signs come in any order (a
+ * column's signs are of several faces): they are put together by where they stand. As readPage gives it, but that a line
+ * runs down (`down`), and ys, ye say how far each letter reaches there.
+ */
+function readColumns(items, styles, vp, place) {
+  const W = vp.width;
+  const H = vp.height;
+  let [kx, ky, ox, oy] = [1 / W, 1 / H, 0, 0];
+  if (place) {
+    const own = W / H;
+    if (own > place) (ky *= place / own), (oy = (1 - place / own) / 2);
+    else (kx *= own / place), (ox = (1 - own / place) / 2);
+  }
+  const bits = []; // { s, x (its middle), y0, y1, h (its size) }
+  for (const it of items) {
+    if (!it.str.trim()) continue;
+    const m = Util.transform(vp.transform, it.transform);
+    const h = Math.hypot(m[2], m[3]) || 1;
+    if (styles[it.fontName] && styles[it.fontName].vertical) bits.push({ s: it.str, x: m[4], y0: m[5], y1: m[5] + it.height, h });
+    else if (Math.abs(m[1]) > 0.2 * Math.abs(m[0])) bits.push({ s: it.str, x: m[4] + 0.28 * h, y0: m[5], y1: m[5] + it.width, h: h / 0.92, word: 1 });
+    else bits.push({ s: it.str, x: m[4] + it.width / 2, y0: m[5] - 0.88 * h, y1: m[5] + 0.12 * h, h });
+  }
+  // the size most of it has; what is much smaller is a remark
+  const sizes = new Map();
+  for (const b of bits) if (!b.word) sizes.set(Math.round(b.h * 4), (sizes.get(Math.round(b.h * 4)) || 0) + b.s.length);
+  const most = [...sizes].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+  let S = most ? most[0] / 4 : 12;
+  const larger = [...sizes].filter(([h, n]) => h / 4 > 1.4 * S && h / 4 < 2.1 * S && n > 0.06 * most[1]); // (a page that is mostly remarks)
+  if (larger.length) S = larger.sort((a, b) => b[1] - a[1])[0][0] / 4;
+  bits.sort((a, b) => b.x - a.x || a.y0 - b.y0);
+  const cols = []; // { x, h, bits }
+  for (const b of bits) {
+    const c = cols.find((q) => Math.abs(q.x - b.x) < 0.17 * Math.max(b.h, q.h) && (b.word || q.word || Math.abs(q.h - b.h) < 0.12 * q.h));
+    if (c) c.bits.push(b), b.word || (c.word = 0);
+    else cols.push({ x: b.x, h: b.h, bits: [b], word: b.word });
+  }
+  const main = cols.filter((c) => c.h > 0.72 * S);
+  const small = cols.filter((c) => c.h <= 0.72 * S);
+  const xs0 = main.map((c) => c.x).sort((a, b) => a - b);
+  const gaps = xs0.slice(1).map((x, i) => x - xs0[i]).filter((g) => g > 0.6 * S).sort((a, b) => a - b);
+  const cw = gaps.length ? gaps[gaps.length >> 1] : 1.5 * S;
+  for (const c of cols) c.rows = [];
+  const alone = [];
+  for (const c of small) {
+    const to = main.reduce((q, k) => (Math.abs(k.x - c.x) < 0.45 * cw && (!q || Math.abs(k.x - c.x) < Math.abs(q.x - c.x)) ? k : q), null);
+    if (to) to.rows.push(c);
+    else alone.push(c);
+  }
+  let str = '';
+  const [xs, xe, ys, ye] = [[], [], [], []];
+  const lines = [];
+  const put = (list, x, h) => {
+    const L = { a: str.length, b: 0, x0: ox + (x - 0.56 * h) * kx, x1: ox + (x + 0.56 * h) * kx, y0: 1, y1: 0, base: 0, h: h * ky, pitch: (h > 0.72 * S ? cw : 0.47 * cw) * ky, down: true };
+    let last = null;
+    const add = (c, y0, y1) => {
+      for (let k = 0; k < c.length; k++) {
+        xs.push(L.x0);
+        xe.push(L.x1);
+        ys.push(oy + y0 * ky);
+        ye.push(oy + y1 * ky);
+      }
+      str += c;
+    };
+    for (const b of list) {
+      if (last && last.word && b.word) add(' ', last.y1, b.y0);
+      const cs = [...b.s];
+      const each = (b.y1 - b.y0) / cs.length;
+      cs.forEach((c, k) => add(c, b.y0 + k * each, b.y0 + (k + 1) * each));
+      last = b;
+    }
+    L.b = str.length;
+    L.y0 = ys[L.a];
+    L.y1 = ye[L.b - 1];
+    L.base = L.y1;
+    lines.push(L);
+    add('\n', last.y1, last.y1);
+  };
+  for (const c of [...main, ...alone].sort((a, b) => b.x - a.x)) {
+    put(c.bits.sort((a, b) => a.y0 - b.y0), c.x, c.h);
+    // its remarks, from the top: of each the right row, then the left one
+    const notes = [];
+    for (const r of c.rows) {
+      let part = null;
+      for (const b of r.bits.sort((p, q) => p.y0 - q.y0)) {
+        if (!part || b.y0 - part.y1 > 0.7 * r.h) notes.push((part = { x: r.x, h: r.h, y0: b.y0, y1: b.y1, bits: [] }));
+        part.bits.push(b);
+        part.y1 = b.y1;
+      }
+    }
+    notes.sort((a, b) => (Math.abs(a.y0 - b.y0) < 0.5 * a.h ? b.x - a.x : a.y0 - b.y0));
+    for (const n of notes) put(n.bits, n.x, n.h);
+  }
+  return place ? { str, xs, xe, ys, ye, lines, place, down: true } : { str };
+}
+
+const LETTER = /[\p{L}\p{M}\p{N}\p{Sk}'’ʼ\u00ad]/u;
+const ONE = /[\u3400-\u9fff\uf900-\ufaff\ud840-\udfff]/;
+let words = null; // (which Chinese signs make a word, where the browser knows)
 
 /** The letter at a spot of the page: { line, i } (i between a line's a and b), or null further from any line than `slack` line heights. */
 export function letterAt(t, u, v, slack = Infinity, keep = null) {
@@ -186,6 +309,12 @@ export function letterAt(t, u, v, slack = Infinity, keep = null) {
   let far = Infinity;
   for (const l of t.lines) {
     if (l.turned) continue;
+    if (l.down) {
+      const dx = (Math.max(0, Math.abs(u - (l.x0 + l.x1) / 2) - (l === keep ? 0.72 : 0.5) * (l.pitch / t.place)) * t.place) / l.h;
+      const d = dx * 3 + Math.max(0, l.y0 - v, v - l.y1) / l.h;
+      if (d < far) [far, best] = [d, l];
+      continue;
+    }
     const mid = (l.y0 + l.y1) / 2;
     const half = (l.y1 - l.y0) / 2;
     const dy = Math.max(0, Math.abs(v - mid) - (l === keep ? 0.72 * l.pitch : Math.min(half, 0.5 * l.pitch))) / l.h;
@@ -198,7 +327,7 @@ export function letterAt(t, u, v, slack = Infinity, keep = null) {
   }
   if (!best || far > slack) return null;
   let i = best.a;
-  while (i < best.b - 1 && t.xe[i] < u) i++;
+  while (i < best.b - 1 && (best.down ? t.ye[i] < v : t.xe[i] < u)) i++;
   return { line: best, i };
 }
 
@@ -212,6 +341,16 @@ export function wordAt(t, i) {
   let b = i + 1;
   while (a > 0 && LETTER.test(t.str[a - 1])) a--;
   while (b < t.str.length && LETTER.test(t.str[b])) b++;
+  if (ONE.test(t.str[i]) && b - a > 1) {
+    // (Chinese has no spaces between its words)
+    const from = Math.max(a, i - 24);
+    try {
+      words ||= new Intl.Segmenter('zh', { granularity: 'word' });
+      for (const w of words.segment(t.str.slice(from, Math.min(b, i + 24)))) if (from + w.index <= i && from + w.index + w.segment.length > i) return [from + w.index, from + w.index + w.segment.length];
+    } catch {
+      return [i, i + String.fromCodePoint(t.str.codePointAt(i)).length];
+    }
+  }
   return [a, b];
 }
 
@@ -224,7 +363,7 @@ export function boxes(t, a, b) {
     while (i < j && /\s/.test(t.str[i])) i++;
     while (j > i && /\s/.test(t.str[j - 1])) j--;
     if (i >= j) continue;
-    out.push({ line, x0: t.xs[i], x1: t.xe[j - 1], y0: line.y0, y1: line.y1, a: i, b: j });
+    out.push(line.down ? { line, x0: line.x0, x1: line.x1, y0: t.ys[i], y1: t.ye[j - 1], a: i, b: j } : { line, x0: t.xs[i], x1: t.xe[j - 1], y0: line.y0, y1: line.y1, a: i, b: j });
   }
   return out;
 }
@@ -348,7 +487,7 @@ export class BookText {
     let b = Math.min(s.length, hit.b + room);
     if (a > 0) while (a < hit.a && !/\s/.test(s[a - 1])) a++;
     if (b < s.length) while (b > hit.b && !/\s/.test(s[b])) b--;
-    const run = (x, y) => s.slice(x, y).replace(/[-\u00ad¬]\n(?=\p{Ll})/gu, '').replace(/\s+/g, ' ');
+    const run = (x, y) => s.slice(x, y).replace(/[-\u00ad¬]\n(?=\p{Ll})/gu, '').replace(/\u00ad\n|[\u00ad\u2060]/g, '').replace(LONG, '$1').replace(/\s+/g, ' ');
     return [run(a, hit.a).trimStart(), run(hit.a, hit.b), run(hit.b, b).trimEnd()];
   }
 

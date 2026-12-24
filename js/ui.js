@@ -1,6 +1,6 @@
 // The interface over the room: the bar, the tray under an open book, what opens from them, and messages. Its parts: light and room (ui-room.js), arranging and adding (ui-shelf.js), the tools (ui-ink.js), the
 // panel with every book, one book, a shelf or the settings (ui-panel.js), an open book's search, contents and notes
-// (ui-book.js). Its pictures: ui-pictures.js.
+// (ui-book.js), how a book made from a text is set (ui-type.js). Its pictures: ui-pictures.js.
 
 import { ICON, setIcon, nameIt } from './icons.js';
 import { clamp } from './anim.js';
@@ -11,6 +11,7 @@ import { ShelfUI } from './ui-shelf.js';
 import { InkUI } from './ui-ink.js';
 import { PanelUI } from './ui-panel.js';
 import { BookUI } from './ui-book.js';
+import { TypeUI } from './ui-type.js';
 
 // what opens from a button, and that button
 const POPS = { 'add-menu': 'add-btn', 'arrange-pop': 'sort-btn', 'light-pop': 'light-btn', goto: 'rb-pages', 'ink-pop': null };
@@ -168,6 +169,7 @@ export class UI {
     $('bar-name').textContent = name || '';
     $('bar-name').hidden = !name;
     this.syncFinder();
+    $('type-btn').hidden = !(m && m.text);
     nameIt($('now-btn'), this.reading ? 'Contents and notes' : 'All books');
     nameIt($('find-btn'), this.reading ? 'Search in this book' : 'Search your books');
   }
@@ -288,7 +290,7 @@ export class UI {
     if (document.activeElement === num) num.placeholder = name(at); // (a number is being typed)
     else num.value = name(at);
     fill($('goto-range'));
-    $('goto-of').textContent = `/ ${name(s.pages)}`;
+    $('goto-of').textContent = `/ ${name(this.app.reader.meta.rtl ? s.first : s.pages)}`;
     if (document.activeElement !== $('goto-own')) $('goto-own').value = /^\(/.test(name(at)) ? '' : name(at);
     const flags = (this.app.reader.meta && this.app.reader.meta.bookmarks) || [];
     const { from } = this.app.reader.d;
@@ -365,7 +367,7 @@ export class UI {
   }
 }
 
-for (const part of [ShelfUI, RoomUI, InkUI, PanelUI, BookUI]) {
+for (const part of [ShelfUI, RoomUI, InkUI, PanelUI, BookUI, TypeUI]) {
   const props = Object.getOwnPropertyDescriptors(part.prototype);
   delete props.constructor;
   Object.defineProperties(UI.prototype, props);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Folio</title>
-<meta name="description" content="A personal PDF library: a 3D bookshelf and reader with highlighter, pen and pencil, fully offline.">
+<meta name="description" content="A personal library for PDF, EPUB and text: a 3D bookshelf and reader with highlighter, pen and pencil, fully offline.">
 <meta name="theme-color" content="#e6e3db">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -31,9 +31,10 @@
   <button type="button" id="bar-name" hidden></button>
   <div class="cap">
     <button type="button" class="ib r" id="rb-bookmark" data-i="flag" data-n="Bookmark" aria-pressed="false"></button>
+    <button type="button" class="ib" id="type-btn" data-i="type" data-n="Type" aria-pressed="false" hidden></button>
     <button type="button" class="ib" id="details-btn" data-i="info" data-n="About this book"></button>
     <button type="button" class="ib" id="light-btn" data-n="Light and room" aria-haspopup="true" aria-expanded="false"><span data-i="lamp"></span><span id="light-time"></span></button>
-    <button type="button" class="ib s" id="add-btn" data-i="plus" data-n="Add PDFs" aria-haspopup="true" aria-expanded="false"></button>
+    <button type="button" class="ib s" id="add-btn" data-i="plus" data-n="Add books" aria-haspopup="true" aria-expanded="false"></button>
     <button type="button" class="ib" id="settings-btn" data-i="settings" data-n="Settings"></button>
   </div>
 </header>
@@ -46,7 +47,7 @@
 </div>
 
 <section id="empty" hidden>
-  <button type="button" id="empty-add" data-i="plus" data-n="Add PDFs"></button>
+  <button type="button" id="empty-add" data-i="plus" data-n="Add books"></button>
   <button type="button" class="btn" id="empty-folder">Add a folder</button>
 </section>
 
@@ -73,7 +74,7 @@
 <button type="button" id="tray-mini" aria-label="Tools"></button>
 
 <div class="pop menu" id="add-menu" role="menu" hidden>
-  <button type="button" role="menuitem" id="add-files"><span data-i="file"></span>PDFs</button>
+  <button type="button" role="menuitem" id="add-files"><span data-i="file"></span>Files</button>
   <button type="button" role="menuitem" id="add-folder-btn"><span data-i="folder"></span>A folder, as a shelf</button>
 </div>
 
@@ -118,7 +119,7 @@
 <button type="button" id="flag-tip" hidden></button>
 <div id="toast" role="status" aria-live="polite"><span></span><i></i></div>
 <div id="drop" hidden><span data-i="plus"></span></div>
-<input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
+<input type="file" id="file-input" accept="application/pdf,.pdf,application/epub+zip,.epub,text/plain,.txt,.md" multiple hidden>
 <input type="file" id="folder-input" webkitdirectory multiple hidden>
 <input type="file" id="backup-input" accept=".zip,application/zip" hidden>
 

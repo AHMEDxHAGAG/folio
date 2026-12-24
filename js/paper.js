@@ -5,6 +5,7 @@
 // The settings then move it anywhere: weight (20–300 gsm), surface (glass … very rough), sheen (matte … gloss), shade (brilliant
 // white … deep buff), and the book's condition: age and wear (what they leave on
 // leaves, page block and binding: years.js; a worn leaf is also softer). A type's own values sit inside those ranges, where the real paper is; the ends are for anything else.
+// A book set here in an old manner may ask for what that was written on (SKINS: papyrus, parchment, ...).
 // Every book follows the library's paper unless it has its own (meta.paper). "Book wove" at its own values is
 // exactly the paper Folio always had.
 //
@@ -38,21 +39,43 @@ export const PAPER_TYPES = {
 };
 
 /**
+ * What a book set in an old manner is written on (js/type/styles.js), built in Blender from what it is made of
+ * (tools/blender/skins.py): besides its relief it has a picture of its own colour, which differs from place to place.
+ * turned: the back is the lower of two crossed layers (papyrus); flesh: how much plainer a skin is on its inner side;
+ * metal: it is dark, and what is on it is gold; bare: nothing shows through from the back.
+ */
+const SKINS = {
+  papyrus: { label: 'Papyrus', gsm: 170, range: [120, 220], bulk: 1.5, opacity: 0.95, E: 0.7, m: 1.7, cockle: 0.1, roughness: 0.9, ink: [0.016, 0.5, 0.006, 0.03, 0.3, 0.8, 0.12], lignin: 0.8, turned: 1 },
+  parchment: { label: 'Parchment', gsm: 200, range: [120, 300], bulk: 0.95, opacity: 0.955, E: 1.3, m: 2, cockle: 0.16, roughness: 0.74, ink: [0.02, 0.6, 0.003, 0.03, 0.1, 0.7, 0.25], lignin: 0.2, flesh: 0.6 },
+  bamboo: { label: 'Bamboo paper', gsm: 38, range: [25, 60], bulk: 1.95, opacity: 0.86, E: 0.7, m: 0.45, cockle: 0.05, roughness: 0.9, ink: [0.014, 0.55, 0.007, 0.025, 0.2, 0.8, 0.1], lignin: 0.5 },
+  letter: { label: 'Letter paper', gsm: 85, range: [60, 120], bulk: 1.45, opacity: 0.95, E: 1.2, m: 1.05, cockle: 0.05, roughness: 0.82, ink: [0.013, 0.55, 0.005, 0.03, 0.2, 0.75, 0.15], lignin: 0.15 },
+  indigo: { label: 'Indigo paper', gsm: 90, range: [60, 140], bulk: 1.5, opacity: 0.998, E: 1.1, m: 1.1, cockle: 0.03, roughness: 0.6, ink: [0.008, 0.2, 0.002, 0.01, 0.2, 0.5, 0.2], lignin: 0.1, metal: 1, bare: 1 },
+};
+for (const k in SKINS) Object.assign(SKINS[k], { skin: true, shade: 0.5, surface: 0.7, sheen: 0.15, tooth: 0.4, tint: '#c8b58f' });
+
+/**
  * How ink got into each of them: `soak`, how deep its pigment goes (g/m² of the sheet; newsprint's 5–9 is measured, the others
  * are set between it and coated paper's none) and how much of the paper's whiteness its oil takes (newsprint's 13–17 %
- * is measured); `press`: how deep type is pressed in (cm), on the papers meant for it.
+ * is measured); `press`: how deep type is pressed in (cm), on the papers meant for it; `gain`: how far ink goes past the
+ * edge of a letter (cm: from type a fiftieth of a millimetre, by offset a third of that), and how much letters differ.
  */
 const PRINTED = {
-  wove: { soak: [2, 0.02] },
-  bright: { soak: [1.5, 0.02] },
-  antique: { soak: [3, 0.03], press: 0.005 },
-  laid: { soak: [3, 0.03], press: 0.005 },
-  bible: { soak: [1, 0.02] },
-  news: { soak: [7, 0.15] },
-  coated: { soak: [0, 0] },
+  wove: { soak: [2, 0.02], gain: [0.0008, 0.35] },
+  bright: { soak: [1.5, 0.02], gain: [0.0006, 0.2] },
+  antique: { soak: [3, 0.03], press: 0.005, gain: [0.002, 1] },
+  laid: { soak: [3, 0.03], press: 0.005, gain: [0.002, 1] },
+  bible: { soak: [1, 0.02], gain: [0.0008, 0.3] },
+  news: { soak: [7, 0.15], gain: [0.0015, 0.6] },
+  coated: { soak: [0, 0], gain: [0.0003, 0.1] },
+  // (written with a pen or a brush; bamboo paper was printed on from a rubbed block)
+  papyrus: { soak: [4, 0], gain: [0.001, 0.5] },
+  parchment: { soak: [0, 0], gain: [0.0005, 0.3] },
+  bamboo: { soak: [5, 0], gain: [0.0014, 0.6] },
+  letter: { soak: [2, 0], gain: [0.0008, 0.3] },
+  indigo: { soak: [0, 0], gain: [0, 0] },
 };
 // the light a thick pile of each gives back
-const PILE = { wove: 0.8, bright: 0.87, antique: 0.76, laid: 0.78, bible: 0.84, news: 0.6, coated: 0.86 };
+const PILE = { wove: 0.8, bright: 0.87, antique: 0.76, laid: 0.78, bible: 0.84, news: 0.6, coated: 0.86, papyrus: 0.5, parchment: 0.72, bamboo: 0.66, letter: 0.76, indigo: 0.05 };
 
 /** What a sheet of scattering power `sw` gives back over black, against a thick pile of it (Kubelka and Munk). */
 function overBlack(pile, sw) {
@@ -96,6 +119,20 @@ const SHEETS = {
   news: { near: 32.57, far: 18.11, cloud: 0.984, slopeNear: 0.0461, slopeFar: 0.0027, flecks: true },
   coated: { near: 3.25, far: 1.83, cloud: 0.475, slopeNear: 0.0036, slopeFar: 0.0003, flecks: false },
 };
+// (and what Blender's were: as above, with the mean colour of each, tools/blender/skins_pack.py)
+const SKIN_SHEETS = {
+  papyrus: { near: 13.59, far: 203.24, cloud: 0.8, slopeNear: 0.0169, slopeFar: 0.0895, flecks: false, mean: '#b29976' },
+  parchment: { near: 8.47, far: 75.53, cloud: 0.658, slopeNear: 0.0116, slopeFar: 0.0127, flecks: false, mean: '#d9d0bf' },
+  bamboo: { near: 27.9, far: 23.3, cloud: 0.208, slopeNear: 0.039, slopeFar: 0.0079, flecks: false, mean: '#ceba99' },
+  letter: { near: 25.21, far: 61.5, cloud: 0.172, slopeNear: 0.0351, slopeFar: 0.0057, flecks: false, mean: '#d9cfbe' },
+  indigo: { near: 24.44, far: 8.75, cloud: 0.0, slopeNear: 0.0345, slopeFar: 0.0023, flecks: false, mean: '#2c385e' },
+};
+for (const k in SKIN_SHEETS) {
+  SHEETS[k] = SKIN_SHEETS[k];
+  SKINS[k].tint = SKIN_SHEETS[k].mean;
+  SKINS[k].tooth = (4.2 * SHEETS[k].slopeNear) / RELIEF;
+}
+Object.assign(PAPER_TYPES, SKINS);
 export const reliefOf = (type) => SHEETS[type] || SHEETS.wove;
 export const PAPER_ORDER = ['wove', 'bright', 'antique', 'laid', 'bible', 'news', 'coated'];
 
@@ -250,13 +287,14 @@ export function resolvePaper(p, { scanTone = null, lived = 0, type = false, stro
     // the leaves' shader
     tint: toned,
     // as much as a real sheet lets through; or, if wanted, about four times that, every paper in its place among the others
-    showThrough: strong ? Math.min(0.85, BASE.strongThrough * Math.pow(seen.dark / WOVE_DARK, 0.6)) : seen.dark,
+    showThrough: T.bare ? 0 : strong ? Math.min(0.85, BASE.strongThrough * Math.pow(seen.dark / WOVE_DARK, 0.6)) : seen.dark,
     // light spreads half as far sideways as the sheet is thick; the sides of a scan lie as they were scanned
     through: [0.45e-4 * caliper, stands, scan ? 0 : PRINTED[s.type].press ? 0.1 : 0.055],
-    transmit: Math.min(0.85, BASE.transmit * Math.pow(thin, 0.4)),
+    transmit: T.bare ? 0.02 : Math.min(0.85, BASE.transmit * Math.pow(thin, 0.4)),
     // surface: from all but glass to four times Folio's own relief, through the type's own
     relief: RELIEF * tooth,
-    swell: 0.9 * RELIEF * tooth * Math.sqrt(m.slopeFar / m.slopeNear), // the broader relief (rougher papers have more of it)
+    // the broader relief (rougher papers have more of it; a skin's is as it is)
+    swell: T.skin ? 4.2 * m.slopeFar * (tooth / T.tooth) : 0.9 * RELIEF * tooth * Math.sqrt(m.slopeFar / m.slopeNear),
     cloud: 1.1 * m.cloud, // (what gets through a sheet falls a little faster than it gets thicker)
     grainK: 0.05 * Math.min(1.6, tooth / 0.3),
     inkK: Math.min(0.9, (0.45 * tooth) / 0.3), // the rougher the paper, the less ink its pits take
@@ -268,8 +306,12 @@ export function resolvePaper(p, { scanTone = null, lived = 0, type = false, stro
     foxK: Math.pow(s.age, 1.2 + 0.6 * (1 - T.lignin)) * old, // spots: damp and impurities, sooner in cheap pulp
     wear,
     worn: Math.pow(wear, 0.45), // its binding (which shows it sooner than the leaves)
+    skin: T.skin ? [1, T.turned || 0, T.flesh || 0, T.metal || 0] : null,
+    skinMean: T.tint,
     laidK: T.laid || 0,
     deckle: T.deckle || 0,
+    // how its type comes off the press (press.js); a scan's already did
+    press: scan ? null : { key: PRINTED[s.type].gain.join('_'), spread: PRINTED[s.type].gain[0], uneven: PRINTED[s.type].gain[1] },
     // the page block (stacks, and its edges on the shelf): its own grey-beige, carried along with the colour the
     // pages show, a scan's yellowed paper included (it stood on a white block before)
     block: new THREE.Color(BASE.block).multiply(ratio(face, BASE.tint)),
@@ -313,6 +355,8 @@ export function applyPaper(u, r, pageW, pageH) {
   u.pagePaper.value.copy(r.pagePaper);
   u.glossMottle.value = r.glossMottle;
   u.paperRough.value = r.roughness;
+  u.skinK.value.fromArray(r.skin || [0, 0, 0, 0]);
+  u.skinMean.value.set(r.skinMean);
 }
 
 /** Weight label: "80 gsm · 0.16 mm · 95 % opaque". */

@@ -19,12 +19,16 @@ const NUMS = 1; // the way page numbers are read (text.printedNumbers): a book d
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 
+/** How high a highlighter's stroke stands on a line, of the page's height. */
+export const markHigh = (line) => Math.min(1.24 * line.h, 0.985 * line.pitch);
+
 /** A highlighter's stroke along part of a line, drawn as a careful hand draws it: nearly straight, not quite. */
 export function alongLine(t, box, tool) {
   const s = makeStroke(tool);
   const { line } = box;
+  if (line.down) return downLine(t, box, s);
   const size = clamp(inkSettings.get(tool).size, 0.4, 1.25);
-  const high = Math.min(1.24 * line.h, 0.985 * line.pitch) * size; // of the page's height
+  const high = markHigh(line) * size;
   s.w = high / t.place / (s.tip === 'chisel' ? NIB : 1);
   const mid = line.base - 0.29 * line.h;
   const n = clamp(Math.round((box.x1 - box.x0) / 0.055), 2, 14);
@@ -36,6 +40,23 @@ export function alongLine(t, box, tool) {
     s.wf.push(+(1 + 0.02 * Math.sin(seed * 1.3 + i * 2.6)).toFixed(3));
   }
   s.t = plain(t.str.slice(box.a, box.b));
+  return s;
+}
+
+/** … and down a column of Chinese, the broad edge held across it. */
+function downLine(t, { line, a, b, x0, x1, y0, y1 }, s) {
+  const size = clamp(inkSettings.get(s.tool).size, 0.4, 1.25);
+  const across = s.tip !== 'round';
+  if (across) s.tip = 'across';
+  s.w = (markHigh(line) * size) / t.place / (across ? NIB : 1);
+  const mid = (x0 + x1) / 2;
+  const n = clamp(Math.round((y1 - y0) / 0.055), 2, 14);
+  const seed = line.a * 1.7 + mid * 40;
+  for (let i = 0; i <= n; i++) {
+    s.pts.push(+(mid + (line.h / t.place) * 0.03 * Math.sin(seed + i * 1.9)).toFixed(5), +(y0 + ((y1 - y0) * i) / n).toFixed(4));
+    s.wf.push(+(1 + 0.02 * Math.sin(seed * 1.3 + i * 2.6)).toFixed(3));
+  }
+  s.t = plain(t.str.slice(a, b));
   return s;
 }
 
@@ -54,13 +75,14 @@ export function wordsUnder(t, s) {
   }
   const out = [];
   for (const l of t.lines) {
-    const mid = l.base - 0.25 * l.h;
-    if (mid < y0 - 0.45 * l.h || mid > y1 + 0.45 * l.h) continue;
+    const mid = l.down ? (l.x0 + l.x1) / 2 : l.base - 0.25 * l.h;
+    const near = (0.45 * l.h) / (l.down ? t.place : 1);
+    if (l.down ? mid < x0 - near || mid > x1 + near : mid < y0 - near || mid > y1 + near) continue;
     let a = -1;
     let b = -1;
     for (let i = l.a; i < l.b; i++) {
-      const c = (t.xs[i] + t.xe[i]) / 2;
-      if (c < x0 || c > x1) continue;
+      const c = l.down ? (t.ys[i] + t.ye[i]) / 2 : (t.xs[i] + t.xe[i]) / 2;
+      if (l.down ? c < y0 || c > y1 : c < x0 || c > x1) continue;
       if (a < 0) a = i;
       b = i + 1;
     }
@@ -162,6 +184,7 @@ export class Words {
     this.text.hurry();
     const was = again && this.search && this.search.at >= 0 ? this.search.hits[this.search.at] : null;
     const hits = this.text.find(q).filter((h) => h.n >= firstInside(this.d.from));
+    if (this.meta.rtl) hits.sort((a, b) => b.n - a.n || a.a - b.a);
     let at = -1;
     if (was) at = hits.findIndex((h) => h.n === was.n && h.a === was.a);
     this.search = { q, hits, at };
@@ -180,7 +203,7 @@ export class Words {
   findHere() {
     const { hits } = this.search;
     const page = this.pageHere();
-    const i = hits.findIndex((h) => h.n >= page);
+    const i = hits.findIndex((h) => (this.meta.rtl ? h.n <= page + 1 : h.n >= page));
     return i < 0 ? 0 : i;
   }
 
@@ -273,7 +296,7 @@ export class Words {
     if (!wash.length) return this.dropPicked();
     const last = wash[wash.length - 1];
     this.picked.wash = wash;
-    this.ink.setOver({ page, wash, ends: [{ x: wash[0].x0, y0: wash[0].y0, y1: wash[0].y1 }, { x: last.x1, y0: last.y0, y1: last.y1 }] });
+    this.ink.setOver({ page, wash, ends: last.line.down ? [{ y: wash[0].y0, x0: wash[0].x0, x1: wash[0].x1 }, { y: last.y1, x0: last.x0, x1: last.x1 }] : [{ x: wash[0].x0, y0: wash[0].y0, y1: wash[0].y1 }, { x: last.x1, y0: last.y0, y1: last.y1 }] });
     this.app.ui.hidePicked();
     this.app.invalidate();
   }
@@ -302,7 +325,8 @@ export class Words {
     const last = wash[wash.length - 1];
     let best = null;
     let far = GRIP;
-    [[wash[0].x0, wash[0].y0], [last.x1, last.y1]].forEach(([u, v], k) => {
+    const { down } = last.line;
+    [[down ? wash[0].x1 : wash[0].x0, wash[0].y0], [down ? last.x0 : last.x1, last.y1]].forEach(([u, v], k) => {
       const q = this.pagePx(P.page, u, v);
       const d = q ? Math.hypot(q[0] - x, q[1] - y) : Infinity;
       if (d >= far) return;
@@ -310,7 +334,7 @@ export class Words {
       // (the other end stays: its word, and the line's height that the finger is above or below the text it moves)
       const mid = this.pagePx(P.page, u, k ? (last.y0 + last.y1) / 2 : (wash[0].y0 + wash[0].y1) / 2);
       const stay = k ? wordAt(P.t, P.a) || [P.a, P.a + 1] : wordAt(P.t, P.b - 1) || [P.b - 1, P.b];
-      best = { mode: 'pick', word: stay, lift: y - mid[1] };
+      best = { mode: 'pick', word: stay, lift: down ? y - q[1] : y - mid[1] };
     });
     return best;
   }
@@ -366,7 +390,7 @@ export class Words {
     const t = this.text && this.text.words(hit.page);
     const at = letterAt(t, hit.u, hit.v, 0.3);
     if (!at) return false;
-    this.follow = { page: hit.page, t, i: at.i, word: wordAt(t, at.i) || [at.i, at.i + 1], line: at.line, x: hit.u };
+    this.follow = { page: hit.page, t, i: at.i, word: wordAt(t, at.i) || [at.i, at.i + 1], line: at.line, x: hit.u, y: hit.v };
     this.followTo(hit.u, hit.v);
     return true;
   }
@@ -385,7 +409,7 @@ export class Words {
       // within one word: that word, unless it's plainly only a part of it that you draw over
       const from = Math.min(F.i, at.i);
       const to = Math.max(F.i, at.i) + 1;
-      const part = Math.abs(u - F.x) * F.t.place > 0.5 * F.line.h && to - from >= 2 && (to - from) / (b - a) < 0.6;
+      const part = (F.line.down ? Math.abs(v - F.y) : Math.abs(u - F.x) * F.t.place) > 0.5 * F.line.h && to - from >= 2 && (to - from) / (b - a) < 0.6;
       if (part) [a, b] = [from, to];
     }
     F.strokes = boxes(F.t, a, b).map((x) => alongLine(F.t, x, this.tool));

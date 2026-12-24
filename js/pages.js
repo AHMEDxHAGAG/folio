@@ -113,13 +113,14 @@ export class Pages {
     }
     const enough = height * 0.92;
     if (rec.h >= enough || rec.pending >= enough) return;
-    const { visit } = this;
+    const { visit, press } = this;
     if (kept && !rec.tex && !rec.fetched) {
       rec.fetched = true;
       rec.pending = kept;
       this.keptPage(n, kept).then((canvas) => {
         if (this.visit !== visit || this.pages.get(n) !== rec) return;
         rec.pending = 0;
+        if (canvas && canvas.typed && press !== this.press) canvas = null;
         if (canvas) this.showPage(n, canvas, kept);
         else this.kept.delete(n);
         this.requestPage(n, priority, height); // (sharper, if need be)
@@ -158,31 +159,54 @@ export class Pages {
     if (rec.tex) rec.tex.dispose();
     rec.tex = tex;
     rec.h = height;
+    rec.typed = canvas.typed ?? true; // (not counted: there may be)
     this.refreshLeafTexturesFor(n);
     this.evictPages();
     this.app.invalidate();
   }
 
+  /** What its type is printed on has changed: the pages with type on them are printed again, those in view first. */
+  setPress(press) {
+    if ((press && press.key) === (this.press && this.press.key)) return;
+    this.press = press;
+    if (!this.pages.size) return;
+    for (const rec of this.pages.values()) {
+      rec.pending = 0;
+      if (rec.typed || !rec.tex) rec.h = 0;
+    }
+    this.listKept().then(() => this.prefetchSpread(this.s, 0));
+  }
+
+  /** Which of its pages were kept from another time, as they'd be printed now. */
+  async listKept() {
+    const { visit } = this;
+    const kept = await pagestore.list(this.meta.id, this.press ? this.press.key : '', !this.press || this.meta.size / this.d.pages > 24e3);
+    if (this.visit === visit) this.kept = kept;
+    return kept;
+  }
+
+
   /** Render a page through the queue; one that took long is kept for another time. */
   renderPage(n, priority, height, ahead = false) {
-    const { visit, meta } = this;
+    const { visit, meta, press } = this;
     const aspect = this.d.Wp / this.d.Hp;
     return renderQueue.push({
-      key: `${meta.id}:${n}:${height}`,
+      key: `${meta.id}:${n}:${height}:${press ? press.key : ''}`,
       page: n,
       priority,
       ahead,
       run: async (lane) => {
         if (this.visit !== visit || !this.doc) throw new Error('stale');
         const t = performance.now();
-        const canvas = await renderPageToCanvas(this.docs[lane] || this.doc, n, Math.round(height * aspect), height);
+        const canvas = await renderPageToCanvas(this.docs[lane] || this.doc, n, Math.round(height * aspect), height, { press: press && { ...press, perCm: height / this.d.Hp } });
         if (this.visit !== visit) throw new Error('stale');
+        if (canvas.typed && press !== this.press) throw new Error('stale'); // (on another paper by now: asked for again)
         const took = performance.now() - t;
         if (took > HEAVY && height <= this.texH && this.kept) {
           this.heavy = true;
           this.moreHands();
           const blob = canvasToBlob(canvas, 'image/jpeg', 0.93); // (as the canvas is now: it may be let go of right after)
-          blob.then((b) => b && pagestore.put(meta.id, n, height, b)).then((ok) => ok && this.visit === visit && this.kept.set(n, height));
+          blob.then((b) => b && pagestore.put(meta.id, n, height, b, canvas.typed ? press.key : null)).then((ok) => ok && this.visit === visit && this.kept.set(n, height));
         }
         return canvas;
       },
@@ -190,13 +214,14 @@ export class Pages {
   }
 
   async keptPage(n, height) {
-    const blob = await pagestore.get(this.meta.id, n, height);
+    const { blob, typed } = (await pagestore.get(this.meta.id, n, height, this.press ? this.press.key : '')) || {};
     if (!blob) return null;
     try {
       const img = await createImageBitmap(blob);
       const c = document.createElement('canvas');
       c.width = img.width;
       c.height = img.height;
+      c.typed = typed;
       c.getContext('2d').drawImage(img, 0, 0);
       img.close && img.close();
       return c;

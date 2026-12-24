@@ -22,6 +22,7 @@ import { COVER_V, coverCut, judgeCover } from './cover.js';
 import { GROUPS, ORDERS, layout as arrangeLayout, sortBooks, loadShelves, saveShelves, reconcileShelves, newShelfId, seedManualOrder, orderBetween } from './arrange.js';
 import { chooseLook, hexToRgb, luminance } from './textures.js';
 import { PaperMaps } from './papermaps.js';
+import { resetBook } from './textbook.js';
 import { fromType, reliefOf, resolvePaper, loadLibraryPaper, saveLibraryPaper, loadLivingWear, saveLivingWear, loadStrongThrough, saveStrongThrough } from './paper.js';
 import { clamp, lerp } from './anim.js';
 
@@ -503,7 +504,7 @@ class App {
   // ---------------------------------------------------------------- paper
   /** A book's paper, ready for the renderer: its own, or the library's (paper.js). */
   paperFor(meta) {
-    return resolvePaper(meta.paper || this.libraryPaper, {
+    return resolvePaper(meta.paper || (meta.text && meta.text.sheet) || this.libraryPaper, {
       scanTone: meta.pageTone || null,
       lived: this.livingWear ? this.livedWear(meta) : 0,
       type: fromType(meta),
@@ -546,6 +547,51 @@ class App {
     saveStrongThrough(this.strongThrough);
     if (this.reader.isOpen) this.reader.applyPaper();
     this.invalidate();
+  }
+
+  /**
+   * A book made from a text is set in another way (textbook.js); lying open, it stays open at your place. step(0 … 1).
+   */
+  resetText(id, choice, step = null) {
+    const go = () => this.resetNow(id, choice, step);
+    const run = (this.resetting || Promise.resolve()).then(go, go); // (one after another)
+    this.resetting = run;
+    return run;
+  }
+
+  async resetNow(id, choice, step) {
+    const r = this.reader;
+    const find = () => this.metas.find((m) => m.id === id);
+    const mine = () => r.isOpen && r.meta.id === id;
+    const still = async () => {
+      while (r.isOpen && r.phase !== 'reading') await new Promise((ok) => setTimeout(ok, 120));
+    };
+    let held = false;
+    await still();
+    try {
+      await resetBook(find(), choice, {
+        step,
+        ready: () => {
+          if (mine() && r.phase === 'reading') {
+            held = true;
+            r.hold();
+            return { meta: r.meta, marks: r.ink.marks };
+          }
+          return { meta: find(), marks: null };
+        },
+      });
+    } finally {
+      if (held) await r.reopen();
+    }
+    if (held) return;
+    await still();
+    if (r.isOpen) this.libraryDirty = true;
+    else {
+      const cur = this.currentMeta();
+      this.arrange(cur && cur.id);
+      this.titles.set(this.shelf.entries.map((e) => e.meta));
+      this.invalidate();
+    }
   }
 
   /** Papers changed: page blocks recoloured, and books whose paper got thicker or thinner rebuilt. */
@@ -948,7 +994,7 @@ class App {
       this.shelves = loadShelves();
       const parts = [`${res.added.length} added`];
       if (res.joined) parts.push(`${res.joined} already here`);
-      if (res.lost.length) parts.push(`no PDF for ${res.lost.slice(0, 2).join(', ')}${res.lost.length > 2 ? ` and ${res.lost.length - 2} more` : ''}`);
+      if (res.lost.length) parts.push(`missing: ${res.lost.slice(0, 2).join(', ')}${res.lost.length > 2 ? ` and ${res.lost.length - 2} more` : ''}`);
       this.ui.toast(parts.join(', '), res.lost.length ? 9000 : 3000);
       if (this.reader.isOpen) {
         this.metas = await store.listBooks().then((all) => all.map((m) => this.metas.find((x) => x.id === m.id) || m)); // (the open book stays the same object)
@@ -983,7 +1029,7 @@ class App {
   async takeFolder(files, pathOf) {
     let groups = folderShelves(files, pathOf);
     if (!groups.length) {
-      this.ui.toast('No PDFs in that folder', 2600);
+      this.ui.toast('No books in that folder', 2600);
       return;
     }
     // without folder paths (an older iPad) the files still make one new shelf; loose files dropped beside
@@ -1600,17 +1646,23 @@ class App {
     if (this.dirty > 0) {
       this.lastRenderT = t;
       this.dirty--;
-      this.lighting.beforeRender(this.renderer);
-      this.lamps.update();
-      this.reader.beforeRender(this.renderer, cam);
-      this.stage.render(this.renderer, cam);
-      // The page's background is drawn here too, so that every pixel leaves this canvas finished. (A clear canvas over the
-      // page would have to ask the browser to add light to it, and not every browser does: some cut it off.)
-      this.renderer.setClearColor(this.palette.bg, 1);
-      this.renderer.render(this.scene, cam);
-      this.renderer.setClearColor(0x000000, 0);
-      if (this.magnifier.enabled && this.reader.isOpen) this.magnifier.render(this.renderer, this.scene, cam, this.stage.uniforms.under.value, this.reader.model.group.position.z);
+      this.draw();
     }
+  }
+
+  /** What there is to see, onto the canvas. */
+  draw() {
+    const cam = this.camera;
+    this.lighting.beforeRender(this.renderer);
+    this.lamps.update();
+    this.reader.beforeRender(this.renderer, cam);
+    this.stage.render(this.renderer, cam);
+    // The page's background is drawn here too, so that every pixel leaves this canvas finished. (A clear canvas over the
+    // page would have to ask the browser to add light to it, and not every browser does: some cut it off.)
+    this.renderer.setClearColor(this.palette.bg, 1);
+    this.renderer.render(this.scene, cam);
+    this.renderer.setClearColor(0x000000, 0);
+    if (this.magnifier.enabled && this.reader.isOpen) this.magnifier.render(this.renderer, this.scene, cam, this.stage.uniforms.under.value, this.reader.model.group.position.z);
   }
 }
 

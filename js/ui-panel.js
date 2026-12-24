@@ -11,7 +11,7 @@ import { CLOTHS, CLOTH_NAMES } from './textures.js';
 import { flagsOf } from './markers.js';
 import { Numbers, fold } from './text.js';
 import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
-import { coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
+import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
 const bytes = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(n > 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round((n || 0) / 1e3))} KB`);
 const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true });
@@ -44,6 +44,7 @@ export class PanelUI {
       else this.openIndex();
     });
     toggle('details-btn', 'details', () => this.openDetails(this.app.currentMeta()));
+    toggle('type-btn', 'type', () => this.openType());
     toggle('settings-btn', 'settings', () => this.openSettings());
     $('panel-close').addEventListener('click', () => this.closePanel());
     // (a book's own head scrolls away: then its name stands beside the ×, on a strip of its own)
@@ -64,7 +65,7 @@ export class PanelUI {
     this.panel.hidden = false;
     this.panelBody.scrollTop = 0;
     this.panel.removeAttribute('data-scrolled');
-    for (const [id, m] of [['now-btn', 'index'], ['now-btn', 'book'], ['details-btn', 'details'], ['settings-btn', 'settings']]) if (id !== 'now-btn' || m === mode || m === 'index') $(id).setAttribute('aria-pressed', String(m === mode));
+    for (const [id, m] of [['now-btn', 'index'], ['now-btn', 'book'], ['details-btn', 'details'], ['type-btn', 'type'], ['settings-btn', 'settings']]) if (id !== 'now-btn' || m === mode || m === 'index') $(id).setAttribute('aria-pressed', String(m === mode));
     return this.panelBody;
   }
 
@@ -77,7 +78,7 @@ export class PanelUI {
       this.app.reader.forgetThumbs();
       this.syncFinder();
     }
-    for (const id of ['now-btn', 'details-btn', 'settings-btn']) $(id).setAttribute('aria-pressed', 'false');
+    for (const id of ['now-btn', 'details-btn', 'type-btn', 'settings-btn']) $(id).setAttribute('aria-pressed', 'false');
   }
 
   // ------------------------------------------------------------------ every book
@@ -305,7 +306,8 @@ export class PanelUI {
    * What a book is printed on, for the library (Settings) or one book (its details): the sheet, then what may be changed
    * about it. onChange(settings, final): final=false while a slider moves (an open book shows it at once).
    */
-  mountPaperEditor(host, settings, onChange) {
+  mountPaperEditor(host, settings, onChange, more = null) {
+    const all = more && !PAPER_ORDER.includes(more) ? [more, ...PAPER_ORDER] : PAPER_ORDER; // (what its style is written on, papyrus say)
     const s = fullSettings(settings);
     const own = fullSettings({ type: s.type });
     // weight on a logarithmic scale (20 … 300 g/m²), the rest 0 … 1
@@ -314,7 +316,7 @@ export class PanelUI {
     const val = (k, p) => (k === 'gsm' ? Math.round(g0 * Math.pow(g1 / g0, p)) : Math.round(p * 100) / 100);
     const said = (k) => (k === 'gsm' ? `${Math.round(s.gsm)} g` : '');
     const row = (k, name) => slider({ k, min: 0, max: 1, step: 0.005, value: pos(k, s[k]), name, from: `<span>${name}</span>`, to: `<span data-v="${k}">${said(k)}</span>` }).replace('</span><span data-v', `<i style="left:calc(13px + (100% - 26px) * ${pos(k, own[k]).toFixed(4)})"></i></span><span data-v`);
-    host.innerHTML = `<div class="papers" role="radiogroup" aria-label="Paper">${PAPER_ORDER.map((k, i) => `<button type="button" role="radio" data-ptype="${k}" aria-checked="${k === s.type}"><span class="pic" style="${tile('papers', i, PAPER_ORDER.length)}"></span><small>${PAPER_TYPES[k].label}</small></button>`).join('')}
+    host.innerHTML = `<div class="papers" role="radiogroup" aria-label="Paper">${all.map((k) => `<button type="button" role="radio" data-ptype="${k}" aria-checked="${k === s.type}"><span class="pic" style="${PAPER_ORDER.includes(k) ? tile('papers', PAPER_ORDER.indexOf(k), PAPER_ORDER.length) : tile('skins', SKIN_TILES.indexOf(k), SKIN_TILES.length).replace(/100%;/, 'auto;')}"></span><small>${PAPER_TYPES[k].label}</small></button>`).join('')}
       <button type="button" class="ib" data-act="pe-reset" aria-label="${esc(PAPER_TYPES[s.type].label)} as it came" title="${esc(PAPER_TYPES[s.type].label)} as it came" style="justify-self:center;align-self:center">${ICON.reset}</button></div>
       ${row('gsm', 'Weight')}${row('surface', 'Tooth')}${row('sheen', 'Sheen')}${row('shade', 'Shade')}${row('age', 'Age')}${row('wear', 'Wear')}`;
     host.querySelectorAll('input[type="range"]').forEach((f) => {
@@ -330,7 +332,7 @@ export class PanelUI {
       f.addEventListener('change', () => onChange({ ...s }, true));
     });
     const next = (st) => {
-      this.mountPaperEditor(host, st, onChange);
+      this.mountPaperEditor(host, st, onChange, more);
       onChange(fullSettings(st), true);
     };
     host.querySelectorAll('[data-ptype]').forEach((b) =>
@@ -380,6 +382,7 @@ export class PanelUI {
          <section><div class="cloths" role="radiogroup" aria-label="Colour">${cloths.map((c) => `<button type="button" role="radio" class="pic cloth" data-cloth="${c}" data-kind="${bindingKind(look)}" style="--c:${c}" aria-checked="${c === look.cloth}" aria-label="${CLOTH_NAMES[c] || 'Its own colour'}" title="${CLOTH_NAMES[c] || 'Its own colour'}"></button>`).join('')}</div></section>
          <section><div class="kinds" role="radiogroup" aria-label="Bound in">${this.kinds(bindingKind(look), look.cloth)}<button type="button" class="btn" data-act="material-all">All books</button></div></section>
          <section><div class="covers" id="d-covers"></div></section>
+         ${meta.text ? `<section><button type="button" class="more" data-act="type">${ICON.type}<span>Type</span>${ICON.right}</button></section>` : ''}
          <section><h3>Paper</h3><div id="pe-book"></div><button type="button" class="btn" data-act="paper-lib"${meta.paper ? '' : ' hidden'}>Like the others</button></section>
          <section><p class="quiet">${esc(meta.fileName || '')}<br>${bytes(meta.size)}, ${meta.pages} pages</p>
            <div class="confirm" style="margin-top:12px"><button type="button" class="btn" data-act="export" aria-label="Export the PDF with its marks" title="Export the PDF with its marks" style="flex:1">${ICON.share}</button><div style="flex:1">${binRow('remove', 'Remove the book', 'Remove it, with its marks')}</div></div></section>
@@ -451,6 +454,7 @@ export class PanelUI {
     });
     typing(sec);
     sec.addEventListener('change', () => app.setBookSection(meta, sec.value));
+    if (meta.text) q('[data-act="type"]').addEventListener('click', () => this.openType(meta));
     q('[data-act="export"]').addEventListener('click', () => app.exportBook(meta));
     ask(body, 'remove', () => {
       this.closePanel();
@@ -527,10 +531,12 @@ export class PanelUI {
       app.setBookPaper(meta, st, { final });
       back.hidden = false;
     };
-    this.mountPaperEditor(q('#pe-book'), meta.paper || app.libraryPaper, own);
+    const base = () => (meta.text && meta.text.sheet) || app.libraryPaper;
+    const sheet = meta.text && meta.text.sheet && meta.text.sheet.type;
+    this.mountPaperEditor(q('#pe-book'), meta.paper || base(), own, sheet);
     back.addEventListener('click', () => {
       app.setBookPaper(meta, null);
-      this.mountPaperEditor(q('#pe-book'), app.libraryPaper, own);
+      this.mountPaperEditor(q('#pe-book'), base(), own, sheet);
       back.hidden = true;
     });
   }

@@ -7,7 +7,7 @@ import { LV, NR } from './airleaf.js';
 import { NARC, STATIONS } from './block.js';
 import { BookLight } from './booklight.js';
 import { seedOf } from './years.js';
-import { END_TINT, dressOpenBook, lightUniforms, openBookMaterials } from './bookmats.js';
+import { END_OF_SKIN, END_TINT, dressOpenBook, lightUniforms, openBookMaterials } from './bookmats.js';
 import { bindingKind, bindingMaps } from './binding.js';
 import { firstInside, leavesOf, moved, onRight, pageOf, pagesAt, spreadOf } from './leaves.js';
 import { FLAG, flagsOf, makeFlagMesh, flagMatrix, flagScreenBox, pickBox } from './markers.js';
@@ -184,8 +184,9 @@ export class Reader {
     this.scanSamples = [];
     this.innerSamples = [];
     this.applyPaper();
-    this.placeholder = canvasTexture(standInPage(d.Wp / d.Hp, { tone: this.meta.pageTone }), { aniso: app.maxAniso });
-    this.blankPaper = canvasTexture(standInPage(d.Wp / d.Hp, { lines: false, tone: this.meta.pageTone }), { aniso: 1 });
+    const gilt = app.paperFor(this.meta).skin?.[3]; // (gold on blue: a page still to come is blue)
+    this.placeholder = canvasTexture(standInPage(d.Wp / d.Hp, { tone: gilt ? '#212b52' : this.meta.pageTone, lines: !gilt }), { aniso: app.maxAniso });
+    this.blankPaper = canvasTexture(standInPage(d.Wp / d.Hp, { lines: false, tone: gilt ? '#212b52' : this.meta.pageTone }), { aniso: 1 });
 
     this.shelfPose(this.poses.out);
     this.applyPose(this.poses.out);
@@ -200,9 +201,8 @@ export class Reader {
     this.measureView();
     this.computeTexHeight();
 
-    const known = pagestore.list(this.meta.id).then((kept) => {
+    const known = this.listKept().then((kept) => {
       if (this.visit !== visit) return;
-      this.kept = kept;
       if (!kept.size) return;
       this.heavy = true;
       this.prefetchSpread(this.sTarget, 0); // (those there are, already)
@@ -282,7 +282,62 @@ export class Reader {
   }
 
 
-  finishClose() {
+  /** A picture of what there is to see lies over it all, and nothing can be touched, until reopen(). */
+  hold() {
+    if (this.held) return;
+    const { app } = this;
+    clearTimeout(this._saveT);
+    this.finishFlights(true);
+    this.saveSpread();
+    this.ink.cancel();
+    this.ink.saveNow();
+    const c = (this.held = document.createElement('canvas'));
+    c.className = 'held';
+    app.draw();
+    c.width = app.canvas.width;
+    c.height = app.canvas.height;
+    c.getContext('2d').drawImage(app.canvas, 0, 0);
+    app.canvas.after(c);
+  }
+
+  /** The book has other pages now (textbook.js: resetBook): open again where you were, without a trip to the shelf. */
+  async reopen() {
+    const { app, meta } = this;
+    if (app.magnifier.enabled) app.toggleMagnifier();
+    this.dropPicked();
+    this.closeText();
+    app.clearPeek();
+    this.finishClose(true);
+    app.arrange(meta.id);
+    this.open(app.shelf.entries[app.shelf.selected]);
+    this.s = this.sTarget;
+    this.tl = 99;
+    this.update(0, app.clock);
+    // (it never swung open: the light it lies in, all at once)
+    this.placeLightFrame();
+    this.rigNow();
+    this.model.relight(true);
+    this.model.work(1e9);
+    this.rigStale = this.lightStale = false;
+    const { held, visit } = this;
+    this.held = null;
+    const there = () => {
+      const { left, right } = this.spreadPages();
+      return (this.solo ? [this.pageHere()] : [left, right]).every((n) => !n || (this.pages.get(n) || {}).tex);
+    };
+    for (const until = performance.now() + 6000; this.visit === visit && !there() && performance.now() < until; ) await new Promise((ok) => setTimeout(ok, 40));
+    app.invalidate();
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (!held) return;
+        held.classList.add('gone');
+        setTimeout(() => held.remove(), 320);
+      }),
+    );
+  }
+
+  /** `again`: only to be opened anew. */
+  finishClose(again = false) {
     const app = this.app;
     for (const leaf of this.leafOf.values()) this.releaseLeaf(leaf);
     this.leafOf.clear();
@@ -315,7 +370,7 @@ export class Reader {
     app.camera.zoom = 1;
     app.shelf.syncMarkers(this.entry); // its flags as you left them
     app.shelf.syncPaper(this.entry); // and its page block, a little more read
-    app.onReaderClosed && app.onReaderClosed(this.entry);
+    if (!again && app.onReaderClosed) app.onReaderClosed(this.entry);
     this.entry = null;
     app.invalidate();
   }
@@ -765,6 +820,7 @@ export class Reader {
     const r = this.app.paperFor(this.meta);
     this.paperRes = r;
     this.app.shared.paper.use(r.type); // the type's own fibres, formation and surface
+    this.setPress(r.press);
     applyPaper(this.app.shared.paper.u, r, this.d.Wp, this.d.Hp);
     const { look } = this.meta;
     const { Wp: W, Hp: H, leaves } = this.d;
@@ -775,7 +831,10 @@ export class Reader {
     if (this.entry) this.app.shelf.syncPaper(this.entry, r); // the page block's colour and edges too
     this.quick = quick;
     for (const leaf of this.leafOf.values()) this.ageLeaf(leaf);
-    this.ends.forEach((leaf, sd) => this.ageLeaf(leaf, sd ? -1 : leaves));
+    this.ends.forEach((leaf, sd) => {
+      leaf.u.leafTint.value.copy(r.skin ? END_OF_SKIN : END_TINT);
+      this.ageLeaf(leaf, sd ? -1 : leaves);
+    });
     this.quick = false;
     if (!quick) this.ageAhead();
     this.app.invalidate();
@@ -878,7 +937,7 @@ export class Reader {
 
   saveSpread() {
     this._saveT = 0;
-    if (!this.meta || !this.active) return;
+    if (!this.meta || !this.active || this.held) return;
     // your place is where you were reading: a look elsewhere doesn't move it
     const at = this.finger || this;
     this.meta.spread = at.s;
@@ -1041,19 +1100,22 @@ export class Reader {
     }
     switch (k) {
       case 'ArrowRight':
-      case 'PageDown':
-      case ' ':
         this.next();
         return true;
       case 'ArrowLeft':
-      case 'PageUp':
         this.prev();
         return true;
-      case 'Home':
-        this.jumpTo(0);
+      // (reading on: to the left in a book that is read from right to left)
+      case 'PageDown':
+      case ' ':
+        this.meta.rtl ? this.prev() : this.next();
         return true;
+      case 'PageUp':
+        this.meta.rtl ? this.next() : this.prev();
+        return true;
+      case 'Home':
       case 'End':
-        this.jumpTo(this.d.leaves);
+        this.jumpTo((k === 'End') === !this.meta.rtl ? this.d.leaves : 0);
         return true;
       case 'Enter':
       case 'F3':

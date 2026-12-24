@@ -22,35 +22,41 @@ const done = (req) =>
 const pages = async (mode) => (await open()).transaction('pages', mode).objectStore('pages');
 const of = (book, page = '') => IDBKeyRange.bound(`${book}|${page}`, `${book}|${page}\uffff`);
 
-/** What there is of a book: Map(page → how many pixels high). */
-export async function list(book) {
+// A key: book | page | how high | how its type was printed (press.js; NONE: there is no type on it). Those kept before that
+// was done lack the last part.
+const NONE = '-';
+
+/** What there is of a book: Map(page → how many pixels high). press: how its type is printed now; older: those of old will do. */
+export async function list(book, press = '', older = true) {
   try {
     const keys = await done((await pages('readonly')).getAllKeys(of(book)));
-    return new Map(keys.map((k) => k.split('|').slice(1).map(Number)));
+    const good = keys.map((k) => k.split('|').slice(1)).filter(([, , p]) => (p === undefined ? older : p === NONE || p === press));
+    return new Map(good.map(([n, h]) => [+n, +h]));
   } catch {
     return new Map();
   }
 }
 
-/** One page's picture (Blob), or null. */
-export async function get(book, page, h) {
+/** One page's picture: { blob, typed: there is type on it }, or null. */
+export async function get(book, page, h, press = '') {
   try {
     const s = await pages('readwrite');
-    const rec = await done(s.get(`${book}|${page}|${h}`));
+    let rec = null;
+    for (const end of ['|' + NONE, '|' + press, '']) if (!rec) rec = await done(s.get(`${book}|${page}|${h}${end}`));
     if (!rec) return null;
     if (Date.now() - rec.at > 864e5) s.put({ ...rec, at: Date.now() });
-    return rec.blob;
+    return { blob: rec.blob, typed: !rec.key.endsWith('|' + NONE) && rec.key.split('|').length > 3 };
   } catch {
     return null;
   }
 }
 
 /** Keep a page's picture, instead of a smaller one there may be. */
-export async function put(book, page, h, blob) {
+export async function put(book, page, h, blob, press = null) {
   try {
     const s = await pages('readwrite');
     s.delete(of(book, page + '|'));
-    await done(s.put({ key: `${book}|${page}|${h}`, at: Date.now(), size: blob.size, blob }));
+    await done(s.put({ key: `${book}|${page}|${h}|${press === null ? NONE : press}`, at: Date.now(), size: blob.size, blob }));
     return true;
   } catch {
     return false;

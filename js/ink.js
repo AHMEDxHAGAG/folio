@@ -723,6 +723,16 @@ function drawWash(ctx, wash, ends, W, H) {
   if (!ends) return;
   ctx.fillStyle = HANDLE;
   ends.forEach((e, k) => {
+    if (e.y !== undefined) {
+      // (of a column: a bar above and one below)
+      const w = (e.x1 - e.x0) * W;
+      const h = Math.max(2.5, 0.09 * w);
+      ctx.fillRect(e.x0 * W, e.y * H - h / 2, w, h);
+      ctx.beginPath();
+      ctx.arc(k ? e.x0 * W - 0.16 * w : e.x1 * W + 0.16 * w, e.y * H, Math.max(5, 0.24 * w), 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
     const h = (e.y1 - e.y0) * H;
     const w = Math.max(2.5, 0.09 * h);
     ctx.fillRect(e.x * W - w / 2, e.y0 * H, w, h);
@@ -736,7 +746,7 @@ function overBox(o, aspect) {
   let r = null;
   const add = (b) => (r = r ? unionRect(r, b) : b);
   for (const b of o.wash || []) {
-    const h = b.y1 - b.y0;
+    const h = b.line && b.line.down ? 1.3 * b.line.h : b.y1 - b.y0;
     add({ x0: b.x0 - h, x1: b.x1 + h, y0: b.y0 - 0.6 * h, y1: b.y1 + 0.6 * h });
   }
   for (const s of o.strokes || [])
@@ -919,9 +929,9 @@ function hull(pts) {
   for (const q of lo.concat(up)) out.push(q[0], q[1]);
   return out;
 }
-function nibCorners(x, y, r) {
-  const ex = Math.cos(NIB_ANGLE) * r;
-  const ey = Math.sin(NIB_ANGLE) * r;
+function nibCorners(x, y, r, angle) {
+  const ex = Math.cos(angle) * r;
+  const ey = Math.sin(angle) * r;
   const tx = -ey * NIB_THIN;
   const ty = ex * NIB_THIN;
   return [
@@ -938,9 +948,10 @@ export function strokePolygons(s, W, H) {
   const tip = strokeLook(s).tip;
   const polys = [];
   const n = xs.length;
-  if (tip === 'chisel') {
-    if (n === 1) polys.push(hull(nibCorners(xs[0], ys[0], rs[0])));
-    for (let i = 0; i + 1 < n; i++) polys.push(hull(nibCorners(xs[i], ys[i], rs[i]).concat(nibCorners(xs[i + 1], ys[i + 1], rs[i + 1]))));
+  if (tip === 'chisel' || tip === 'across') {
+    const angle = tip === 'chisel' ? NIB_ANGLE : NIB_ANGLE + Math.PI / 2; // (across: down a column of Chinese)
+    if (n === 1) polys.push(hull(nibCorners(xs[0], ys[0], rs[0], angle)));
+    for (let i = 0; i + 1 < n; i++) polys.push(hull(nibCorners(xs[i], ys[i], rs[i], angle).concat(nibCorners(xs[i + 1], ys[i + 1], rs[i + 1], angle))));
   } else {
     if (n === 1) polys.push(circlePoly(xs[0], ys[0], rs[0]));
     for (let i = 0; i + 1 < n; i++) polys.push(capsulePoly(xs[i], ys[i], rs[i], xs[i + 1], ys[i + 1], rs[i + 1]));

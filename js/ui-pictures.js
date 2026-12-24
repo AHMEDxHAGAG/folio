@@ -10,9 +10,15 @@ import * as store from './store.js';
 const at = (name) => new URL(`../assets/ui/${name}.webp`, import.meta.url).href;
 
 /** One picture of a strip of `n`, as a style. */
-export const tile = (name, k, n) => `background-image:url(${at(name)});background-size:${n * 100}% 100%;background-position:${n > 1 ? (k / (n - 1)) * 100 : 0}% 0`;
+// (over: a little larger than its place, so that nothing of its neighbours shows at the edge)
+export const tile = (name, k, n, over = 0) => {
+  const z = 1 + 2 * over;
+  return `background-image:url(${at(name)});background-size:${+(n * z * 100).toFixed(2)}% ${+(z * 100).toFixed(2)}%;background-position:${n > 1 ? (((k * z + over) / (n * z - 1)) * 100).toFixed(3) : 50}% ${over ? 50 : 0}%`;
+};
 export const LIGHT_TILES = ['candle', 'oil', 'desk', 'fire', 'sun', 'rain'];
 export const BOARD_TILES = ['none', 'painted', 'oak', 'glass'];
+export const FACE_TILES = ['garamond', 'source', 'basker', 'termes', 'modern', 'noto', 'inter', 'jost', 'courier'];
+export const SKIN_TILES = ['papyrus', 'parchment', 'bamboo', 'letter', 'indigo'];
 
 function load(name) {
   return new Promise((ok, no) => {

@@ -34,8 +34,14 @@ export function pagesAt(from, pages, s) {
 /** The page a place is called by: the left-hand one; at the very front the first there is. */
 export const pageOf = (from, pages, s) => Math.min(pages, Math.max(firstInside(from), 2 * s + from - 1));
 
-/** How far a book has been read: the last page seen (0: not begun). */
-export const readTo = (meta) => (meta.spread ? pageOf(fromOf(meta), meta.pages || 1, meta.spread) : 0);
+/** How far a book has been read: the last page seen (0: not begun). One read from right to left begins at the other end. */
+export function readTo(meta) {
+  if (meta.rtl) return meta.spread == null || meta.spread >= leavesOf(meta.pages, fromOf(meta)) ? 0 : meta.pages - pageOf(fromOf(meta), meta.pages, meta.spread) + 1;
+  return meta.spread ? pageOf(fromOf(meta), meta.pages || 1, meta.spread) : 0;
+}
+
+/** Where a book that hasn't been read yet is opened. */
+export const startOf = (meta) => (meta.rtl ? leavesOf(meta.pages, fromOf(meta)) : 0);
 
 /** What `from` should be, by the cover it has. */
 export function fromFor(meta) {

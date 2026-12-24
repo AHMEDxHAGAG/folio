@@ -2,9 +2,10 @@
 // And two small things over the page: the finds to step through, and what can be done with words picked up.
 import { ICON, nameIt } from './icons.js';
 import { clamp } from './anim.js';
-import { MARKER_COLORS, TOOL_KIND, drawStroke, inkSettings } from './ink.js';
+import { drawStroke, inkSettings } from './ink.js';
 import * as store from './store.js';
 import { firstInside, pageOf } from './leaves.js';
+import { notesOn } from './textmarks.js';
 import { $, esc, field, typing } from './ui-common.js';
 import { wordsUnder } from './words.js';
 
@@ -74,7 +75,7 @@ export class BookUI {
     const outline = (r.outline || meta.outline || []).slice(0, 400);
     const page = r.pageHere();
     let here = -1;
-    outline.forEach((o, i) => o.page && o.page <= page + (r.solo ? 0 : 1) && (here = i));
+    outline.forEach((o, i) => o.page && (meta.rtl ? o.page >= page : o.page <= page + (r.solo ? 0 : 1)) && (here = i));
     const t = (key, icon, name) => `<button type="button" role="tab" data-tab="${key}" aria-label="${name}" title="${name}">${ICON[icon]}</button>`;
     const body = this.openPanel(
       'book',
@@ -231,6 +232,7 @@ export class BookUI {
     const parts = [];
     const flags = new Set((r.meta.bookmarks || []).map((s) => pageOf(from, pages, s)));
     for (let n = firstInside(from); n <= pages; n++) parts.push(`<button type="button" data-page="${n}"${now.has(n) ? ' class="here"' : ''} aria-label="Page ${esc(r.pageName(n))}"><i${flags.has(n) ? ' class="flagged"' : ''}></i>${esc(r.pageName(n))}</button>`);
+    if (r.meta.rtl) parts.reverse();
     box.innerHTML = parts.join('');
     const seen = new Set();
     const eye = new IntersectionObserver(
@@ -267,13 +269,13 @@ export class BookUI {
     const outline = r.outline || meta.outline || [];
     const chapter = (p) => {
       let t = '';
-      for (const o of outline) if (o.page && o.page <= p + 1) t = o.title;
+      for (const o of outline) if (o.page && (meta.rtl ? o.page >= p : o.page <= p + 1)) t = o.title;
       return t;
     };
     const rows = [];
     for (const s of meta.bookmarks || []) rows.push({ page: pageOf(r.d.from, meta.pages, s), flag: s });
     for (const page of ink.pagesWithMarks()) for (const g of notesOn(ink.marks.get(page), ink.aspect)) rows.push({ page, ...g });
-    rows.sort((a, b) => a.page - b.page || (a.flag != null ? -1 : a.y ?? 0) - (b.flag != null ? -1 : b.y ?? 0));
+    rows.sort((a, b) => (meta.rtl ? b.page - a.page : a.page - b.page) || (a.flag != null ? -1 : a.y ?? 0) - (b.flag != null ? -1 : b.y ?? 0));
     if (!rows.length) {
       box.innerHTML = `<div class="none" role="img" aria-label="No bookmarks or marks yet">${ICON.flag}${ICON.mark}</div>`;
       return;
@@ -363,51 +365,6 @@ export class BookUI {
     el.style.left = `${Math.round(clamp((box.l + box.r) / 2 - w / 2, 8, W - w - 8))}px`;
     el.style.top = `${Math.round(over > 8 ? over : under + h < H - 8 ? under : clamp(over, 8, H - h - 8))}px`;
   }
-}
-
-// ------------------------------------------------------------------ a page's marks, sorted into notes
-/**
- * What belongs together: a highlighter's strokes line after line, and what was written close by. → [{ strokes, y, color
- * (highlighted) or null (written), x0, x1, y0, y1 }], from the top of the page down.
- */
-function notesOn(strokes, aspect) {
-  const all = strokes
-    .filter((s) => s.pts && s.pts.length > 1)
-    .map((s) => {
-      const b = { s, x0: 1, x1: 0, y0: 1, y1: 0, lit: (TOOL_KIND[s.tool] || 'marker') === 'marker' };
-      for (let i = 0; i < s.pts.length; i += 2) {
-        b.x0 = Math.min(b.x0, s.pts[i]);
-        b.x1 = Math.max(b.x1, s.pts[i]);
-        b.y0 = Math.min(b.y0, s.pts[i + 1]);
-        b.y1 = Math.max(b.y1, s.pts[i + 1]);
-      }
-      const r = (s.w / 2) * aspect;
-      b.y0 -= r;
-      b.y1 += r;
-      return b;
-    })
-    .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
-  const out = [];
-  const like = (a, b) => a && b && a.join() === b.join();
-  for (const b of all) {
-    const color = b.lit ? b.s.c || MARKER_COLORS[0].rgb : null;
-    const near = out.find((g) =>
-      b.lit
-        ? like(g.color, color) && b.y0 - g.y1 < 0.45 * (b.y1 - b.y0) && b.s.pts.length > 0 && !(b.s.t != null && g.last.s.t != null && b.x0 > 0.45 && g.last.x1 < 0.6)
-        : !g.color && b.y0 - g.y1 < 0.03 && b.x0 - g.x1 < 0.12 && g.x0 - b.x1 < 0.12,
-    );
-    if (!near) {
-      out.push({ strokes: [b.s], color, y: b.y0, x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, last: b });
-      continue;
-    }
-    near.strokes.push(b.s);
-    near.last = b;
-    near.x0 = Math.min(near.x0, b.x0);
-    near.x1 = Math.max(near.x1, b.x1);
-    near.y0 = Math.min(near.y0, b.y0);
-    near.y1 = Math.max(near.y1, b.y1);
-  }
-  return out;
 }
 
 /** A look at what was written: cut out of the page, on its own. */

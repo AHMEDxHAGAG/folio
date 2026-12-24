@@ -1,12 +1,14 @@
-// Import PDFs into the library and export them back out with annotations flattened in.
+// Import PDFs into the library (texts and EPUBs too, made into books first: textbook.js) and export them back out with
+// annotations flattened in.
 
-import { openPdf, readMeta, readOutline, renderPageToCanvas, canvasToBlob } from './pdfdoc.js';
+import { openPdf, readMeta, readOutline, renderPageToCanvas, canvasToBlob, TONE_V } from './pdfdoc.js';
 import { chooseLook } from './textures.js';
 import { bookDims } from './book3d.js';
 import { strokePolygons, strokeLook } from './ink.js';
-import { fromFor } from './leaves.js';
+import { fromFor, startOf } from './leaves.js';
 import * as store from './store.js';
-import { COVER_V, coverCut, judgeCover } from './cover.js';
+import { COVER_V, analyseCover, coverCut, judgeCover } from './cover.js';
+import { coverOf, isText, newChoice, printOf, saidOf, typeset } from './textbook.js';
 
 function newId() {
   return 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -30,14 +32,30 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
   const list = [...files];
   for (let i = 0; i < list.length; i++) {
     const file = list[i];
-    if (!/pdf/i.test(file.type) && !/\.pdf$/i.test(file.name)) {
-      skipped.push(file.name);
+    const text = isText(file);
+    if (!text && !isPdf(file)) {
+      failed.push(file.name);
       continue;
     }
     onProgress && onProgress(i, list.length, file.name);
     let doc = null;
     try {
       const buf = await file.arrayBuffer();
+      if (text) {
+        const fp = await printOf(buf);
+        if (known.has(fp)) {
+          skipped.push(file.name);
+          if (byPrint.has(fp)) already.push({ meta: byPrint.get(fp), file });
+          continue;
+        }
+        const { meta, pdf, cover, made } = await makeBook(file, buf, fp, (x) => onProgress && onProgress(i + x - 0.5, list.length, file.name));
+        Object.assign(meta, { addedAt: Date.now() + i, shelf, shelfName, section: (shelf && sectionFor && sectionFor(file)) || null, ...(order != null ? { order: order + i } : {}) });
+        await store.addBook(meta, pdf, cover, made);
+        known.add(fp);
+        added.push(meta);
+        onAdded && onAdded(meta);
+        continue;
+      }
       doc = await openPdf(buf);
       const fp = `${(doc.fingerprints && doc.fingerprints[0]) || ''}:${file.size}`;
       if (known.has(fp)) {
@@ -94,6 +112,58 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
   return { added, skipped, failed, known: already };
 }
 
+const isPdf = (f) => /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
+
+/** A text or an EPUB becomes a book: → { meta, pdf, cover (Blobs), made (what it is kept with) }. */
+async function makeBook(file, buf, fingerprint, step) {
+  const choice = newChoice();
+  const src = new Blob([buf], { type: /\.epub$/i.test(file.name) ? 'application/epub+zip' : 'text/plain' });
+  const made = await typeset({ key: fingerprint, file: { name: file.name, bytes: buf }, choice, cover: true }, step);
+  const pdf = new Blob([made.pdf], { type: 'application/pdf' });
+  const doc = await openPdf(made.pdf);
+  try {
+    const m = await readMeta(doc, file.name);
+    const id = newId();
+    const title = made.about.title || m.title;
+    // its own cover, or its title page for want of one (the board is stamped then)
+    const own = await coverOf(made);
+    const inner = made.rtl ? made.pages : Math.min(made.pages, made.front > 2 ? 3 : 1);
+    const cover = own || (await renderPageToCanvas(doc, inner, 1024, Math.round(1024 / m.aspect)));
+    const analysis = analyseCover(cover);
+    const coverBlob = await canvasToBlob(cover, 'image/jpeg', 0.88);
+    cover.width = cover.height = 1;
+    const meta = {
+      id,
+      title,
+      author: made.about.author || '',
+      pages: made.pages,
+      aspect: m.aspect,
+      pageW: m.pageW,
+      pageH: m.pageH,
+      size: pdf.size,
+      fileName: file.name,
+      openedAt: 0,
+      spread: 0,
+      bookmarks: [],
+      outline: (await readOutline(doc)).slice(0, 400),
+      fingerprint,
+      look: chooseLook(id, title, { ...analysis, designed: !!own }),
+      coverV: COVER_V,
+      cut: 1, // (its cover is a picture of its own: every page is inside)
+      // (nothing to measure on its pages: they are white, their margins wide enough)
+      pageTone: '#ffffff',
+      toneV: TONE_V,
+      inner: 1,
+      text: saidOf(made, choice),
+      ...(made.rtl ? { rtl: true } : {}),
+    };
+    meta.spread = startOf(meta);
+    return { meta, pdf, cover: coverBlob, made: { src, srcName: file.name, map: made.map } };
+  } finally {
+    doc.destroy();
+  }
+}
+
 // ------------------------------------------------------------------ folders
 const HIDDEN = (seg) => seg.startsWith('.') || seg === '__MACOSX';
 
@@ -105,10 +175,9 @@ const HIDDEN = (seg) => seg.startsWith('.') || seg === '__MACOSX';
  */
 export function folderShelves(files, pathOf = (f) => f.webkitRelativePath || f.name) {
   const out = new Map();
-  const isPdf = (f) => /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
   const list = [...files]
     .map((f) => ({ f, parts: pathOf(f).split('/').filter(Boolean) }))
-    .filter(({ f, parts }) => isPdf(f) && !parts.some(HIDDEN))
+    .filter(({ f, parts }) => (isPdf(f) || isText(f)) && !parts.some(HIDDEN))
     .sort((a, b) => collator.compare(a.parts.join('/'), b.parts.join('/')));
   for (const { f, parts } of list) {
     const name = parts.length > 1 ? parts[0] : '';
@@ -191,7 +260,7 @@ function boxToPdf(u, v, page, boxAspect) {
 }
 
 export async function exportAnnotated(meta) {
-  const { PDFDocument, rgb, BlendMode } = await import('../vendor/pdf-lib/pdf-lib.esm.min.js');
+  const { PDFDocument, PDFName, ReadingDirection, rgb, BlendMode } = await import('../vendor/pdf-lib/pdf-lib.esm.min.js');
   const blob = await store.getFile(meta.id);
   if (!blob) throw new Error('The PDF file is missing.');
   const bytes = await blob.arrayBuffer();
@@ -236,7 +305,15 @@ export async function exportAnnotated(meta) {
       count++;
     }
   }
+  if (meta.rtl) {
+    // (here its last page lies first, as in the hand; elsewhere it's read from page 1)
+    const all = pdf.getPages();
+    for (let i = all.length - 1; i >= 0; i--) pdf.removePage(i);
+    for (const p of all.reverse()) pdf.addPage(p);
+    pdf.catalog.delete(PDFName.of('PageLabels'));
+    pdf.catalog.getOrCreateViewerPreferences().setReadingDirection(ReadingDirection.R2L);
+  }
   const out = await pdf.save();
-  const base = (meta.fileName || meta.title || 'book').replace(/\.pdf$/i, '');
-  return { blob: new Blob([out], { type: 'application/pdf' }), name: `${base} (annotated).pdf`, count };
+  const base = (meta.fileName || meta.title || 'book').replace(/\.(?:pdf|epub|txt|text|md|markdown)$/i, '');
+  return { blob: new Blob([out], { type: 'application/pdf' }), name: count || !meta.text ? `${base} (annotated).pdf` : `${base}.pdf`, count };
 }

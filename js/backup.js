@@ -1,9 +1,11 @@
 // The whole library in one file, to keep somewhere safe or take to another device: a ZIP with every PDF as it is (it can
-// be opened without Folio, too), and library.json with everything Folio knows about them: titles, covers, shelves, where
+// be opened without Folio, too), the texts and EPUBs books were made from here, and library.json with everything Folio knows about them: titles, covers, shelves, where
 // you were, bookmarks, all you marked and wrote, and the settings. Bringing one back never takes anything away.
 import { loadShelves, saveShelves } from './arrange.js';
 import { fromOf, relay } from './leaves.js';
+import { openPdf } from './pdfdoc.js';
 import * as store from './store.js';
+import { carry, setAlike } from './textbook.js';
 import { unzip, zip } from './zip.js';
 
 const VERSION = 1;
@@ -16,7 +18,8 @@ export async function makeBackup(metas, step = () => {}) {
   const marks = {};
   const names = new Set();
   for (const m of metas) {
-    const pdf = await store.getFile(m.id);
+    const kept = await store.getMade(m.id);
+    const pdf = kept && kept.blob;
     if (!pdf) continue;
     const base = [m.author, m.title].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 110) || m.id;
     let name = base;
@@ -25,7 +28,14 @@ export async function makeBackup(metas, step = () => {}) {
     const cover = await store.getCover(m.id);
     files.push({ name: `PDFs/${name}.pdf`, blob: pdf, title: m.title });
     if (cover) files.push({ name: `covers/${m.id}.jpg`, blob: cover, title: m.title });
-    books.push({ ...m, file: `PDFs/${name}.pdf` });
+    const book = { ...m, file: `PDFs/${name}.pdf` };
+    if (kept.src) {
+      // (what it was made from, and where each line of it stands: to be set again in another way)
+      const ext = (kept.srcName.match(/\.\w+$/) || ['.txt'])[0].toLowerCase();
+      book.made = { src: `Texts/${name}${ext}`, srcName: kept.srcName, map: `texts/${m.id}.json` };
+      files.push({ name: book.made.src, blob: kept.src, title: m.title }, { name: book.made.map, blob: new Blob([JSON.stringify(kept.map)], { type: 'application/json' }), title: m.title });
+    }
+    books.push(book);
     const its = await store.getMarks(m.id);
     if (its.size) marks[m.id] = [...its];
   }
@@ -78,12 +88,12 @@ export async function restoreBackup({ parts, lib }, metas, step = () => {}) {
   const here = new Map(metas.filter((m) => m.fingerprint).map((m) => [m.fingerprint, m]));
   const ids = new Set(metas.map((m) => m.id));
   let i = 0;
-  for (const { file, ...was } of lib.books) {
+  for (const { file, made, ...was } of lib.books) {
     step(i++, lib.books.length, was.title);
     const marks = new Map((lib.marks || {})[was.id] || []);
     const mine = here.get(was.fingerprint) || metas.find((m) => m.id === was.id && m.size === was.size);
     if (mine) {
-      if (await join(mine, was, marks)) res.marked.push(mine.id);
+      if (await join(mine, was, marks, { pdf: parts.get(file), map: made && parts.get(made.map) })) res.marked.push(mine.id);
       res.joined++;
       continue;
     }
@@ -98,7 +108,7 @@ export async function restoreBackup({ parts, lib }, metas, step = () => {}) {
     ids.add(meta.id);
     const cover = parts.get(`covers/${was.id}.jpg`);
     // (copies: slices of the chosen file would be gone with it)
-    await store.addBook(meta, new Blob([await pdf.arrayBuffer()], { type: 'application/pdf' }), cover && new Blob([await cover.arrayBuffer()], { type: 'image/jpeg' }));
+    await store.addBook(meta, new Blob([await pdf.arrayBuffer()], { type: 'application/pdf' }), cover && new Blob([await cover.arrayBuffer()], { type: 'image/jpeg' }), await madeOf(made, parts));
     for (const [page, strokes] of marks) await store.putMarks(meta.id, page, strokes);
     if (meta.fingerprint) here.set(meta.fingerprint, meta);
     res.added.push(meta);
@@ -111,8 +121,26 @@ export async function restoreBackup({ parts, lib }, metas, step = () => {}) {
   return res;
 }
 
-async function join(mine, was, marks) {
-  relay(was, fromOf(mine)); // (its places counted as they are here)
+async function madeOf(made, parts) {
+  const src = made && parts.get(made.src);
+  const map = made && parts.get(made.map);
+  return src && map ? { src: new Blob([await src.arrayBuffer()]), srcName: made.srcName, map: JSON.parse(await map.text()) } : null;
+}
+
+async function join(mine, was, marks, theirs) {
+  if (mine.text && was.text && !setAlike(mine, was)) {
+    // the same text, set in another way: its places and marks are where the words are here
+    const own = await store.getMade(mine.id);
+    if (!own || !own.map || !theirs.pdf || !theirs.map) return false;
+    const doc = await openPdf(await own.blob.arrayBuffer());
+    try {
+      const gone = await carry({ meta: was, marks, blob: theirs.pdf, map: JSON.parse(await theirs.map.text()) }, { doc, map: own.map, rtl: !!mine.rtl, pages: mine.pages });
+      marks = gone.marks || new Map();
+      was = { ...was, spread: gone.spread ?? mine.spread, bookmarks: gone.bookmarks, flagNames: gone.flagNames };
+    } finally {
+      doc.destroy();
+    }
+  } else relay(was, fromOf(mine)); // (its places counted as they are here)
   const flags = new Set([...(mine.bookmarks || []), ...(was.bookmarks || [])]);
   mine.bookmarks = [...flags].sort((a, b) => a - b);
   const names = { ...(was.flagNames || {}), ...(mine.flagNames || {}) };

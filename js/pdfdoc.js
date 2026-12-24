@@ -3,6 +3,7 @@
 
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 import { onRight } from './leaves.js';
+import { printing, Sheets } from './press.js';
 
 const base = new URL('../vendor/pdfjs/', import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
@@ -14,6 +15,7 @@ const DOC_OPTS = {
   isEvalSupported: false,
   disableAutoFetch: true,
   enableXfa: false,
+  CanvasFactory: Sheets,
 };
 
 export async function openPdf(bytes) {
@@ -176,9 +178,10 @@ export const renderQueue = new RenderQueue();
 
 /**
  * Render a page into a canvas whose size fits `boxW × boxH` (the book's page box, so pages of
- * other sizes are letterboxed on paper instead of stretched).
+ * other sizes are letterboxed on paper instead of stretched). press: its type as printed on this paper (press.js); the
+ * canvas then says how many letters that were (`typed`).
  */
-export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background = '#ffffff' } = {}) {
+export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background = '#ffffff', press = null } = {}) {
   const page = await doc.getPage(pageNum);
   const vp1 = page.getViewport({ scale: 1 });
   const scale = Math.min(boxW / vp1.width, boxH / vp1.height);
@@ -193,7 +196,9 @@ export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background 
   const oy = Math.round((canvas.height - vp.height) / 2);
   ctx.save();
   ctx.translate(ox, oy);
-  await page.render({ canvasContext: ctx, viewport: vp, intent: 'display', annotationMode: pdfjsLib.AnnotationMode.ENABLE }).promise;
+  const draw = () => page.render({ canvasContext: ctx, viewport: vp, intent: 'display', annotationMode: pdfjsLib.AnnotationMode.ENABLE }).promise;
+  if (press) canvas.typed = await printing(doc, ctx, press, pageNum, draw);
+  else await draw();
   ctx.restore();
   page.cleanup();
   if (canvas.width - vp.width >= 2) paperBeyond(canvas, ox, vp.width, true);

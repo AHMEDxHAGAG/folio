@@ -203,7 +203,7 @@ export class View {
     const l = this.cameFrom;
     this.cameFrom = was;
     if (l && l.s === this.ahead && (!this.alone || l.side === side)) this.toSpot(l);
-    else this.arrive(dir, side);
+    else this.arrive(this.meta.rtl ? -dir : dir, side);
   }
 
   /** Moved about by hand: the page in the middle of the screen is the one you're at. */

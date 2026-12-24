@@ -3,7 +3,8 @@
 // stores
 //   books  { id, title, author, pages, aspect, size, fileName, addedAt, openedAt, spread (leaves on the left), from, cut (leaves.js), bookmarks[], look{}, outline?,
 //            shelf?, shelfName? (one of your shelves), order? (your own order) }
-//   files  { id, blob }                 — the original PDF
+//   files  { id, blob, src?, srcName?, map? } — the PDF; for a book made here (textbook.js) also the text or EPUB it was made
+//            from, and where each line of it went
 //   covers { id, blob }                 — JPEG of page 1, rendered once at import
 //   marks  { key:"<id>|<page>", bookId, page, strokes[] }
 
@@ -91,16 +92,40 @@ export function putBooks(books) {
   });
 }
 
-export async function addBook(book, fileBlob, coverBlob) {
+/** made: { src, srcName, map }, for a book made here. */
+export async function addBook(book, fileBlob, coverBlob, made = null) {
   return tx(['books', 'files', 'covers'], 'readwrite', (t) => {
     t.objectStore('books').put(book);
-    t.objectStore('files').put({ id: book.id, blob: fileBlob });
+    t.objectStore('files').put({ id: book.id, blob: fileBlob, ...(made || {}) });
     if (coverBlob) t.objectStore('covers').put({ id: book.id, blob: coverBlob });
   });
 }
 
 export function getFile(id) {
   return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id))).then((r) => r && r.blob);
+}
+
+/** … with what it was made from, if it was made here. */
+export function getMade(id) {
+  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)));
+}
+
+/** The same book, set anew: its PDF, its places and all its marks (Map(page → strokes), or null: as they are) at once. */
+export async function resetBook(book, fileBlob, made, marks = null, coverBlob = null) {
+  drop(book.id);
+  dropText(book.id);
+  const keys = marks
+    ? await tx(['marks'], 'readonly', (t) => reqP(t.objectStore('marks').index('bookId').getAllKeys(IDBKeyRange.only(book.id))))
+    : [];
+  return tx(['books', 'files', 'covers', 'marks'], 'readwrite', (t) => {
+    t.objectStore('books').put(book);
+    t.objectStore('files').put({ id: book.id, blob: fileBlob, ...made });
+    if (coverBlob) t.objectStore('covers').put({ id: book.id, blob: coverBlob });
+    const m = t.objectStore('marks');
+    for (const k of keys) m.delete(k);
+    if (marks) for (const [page, strokes] of marks) if (strokes.length) m.put({ key: `${book.id}|${page}`, bookId: book.id, page, strokes });
+    commit(t);
+  });
 }
 
 export function getCover(id) {

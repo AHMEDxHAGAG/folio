@@ -3,7 +3,7 @@
 // there.
 
 const NAME = 'folio-text';
-const VERSION = 1; // (of the way a page is read: text kept by another is read anew)
+const VERSION = 2; // (of the way a page is read: text kept by another is read anew)
 let dbp = null;
 
 function open() {

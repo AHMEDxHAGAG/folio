@@ -200,6 +200,11 @@ export function paperUniforms(paper) {
       inkBlack: { value: new THREE.Vector4(0.045, 0.2, 0.3, 0.3) },
       glossMottle: { value: 0 }, // coated paper: glossier on the coating's peaks, duller in its hollows
       laidK: { value: 0 }, // laid and chain lines (laid paper)
+      // papyrus, parchment and the like (paper.js, SKINS): their own colour, a picture, and its mean; is there one, is the
+      // back turned by a quarter, how plain the flesh side is, is what's on it gold
+      paperSkin: paper.skin,
+      skinK: { value: new THREE.Vector4() },
+      skinMean: { value: new THREE.Color(1, 1, 1) },
     };
   return paper.u;
 }
@@ -220,6 +225,7 @@ export function leafUniforms() {
     side: { value: 0 }, // lying on the right (0, its front up) or on the left (1, its back up)
     chart: { value: 2 }, // in the air: where its light is kept (airleaf.js)
     leafTint: { value: new THREE.Color(1, 1, 1) }, // endpapers are another stock
+    hairSide: { value: 0 }, // a skin: is the side the hair grew on its front (1) or its back (0)
   };
 }
 export { blankWhite };
@@ -274,6 +280,10 @@ uniform sampler2D inkBack;
 uniform sampler2D paperNear;
 uniform sampler2D paperFar;
 ${LEAF_YEARS_GLSL}
+uniform sampler2D paperSkin;
+uniform vec4 skinK;
+uniform vec3 skinMean;
+uniform float hairSide;
 uniform vec2 paperSeed;
 uniform vec3 laid2;
 uniform vec3 paperTint;
@@ -372,6 +382,10 @@ float bore(vec2 pcm) {
   float n = 0.55 * lump(pcm / vec2(3.4, 1.9) + 19.0 * paperSeed) + 0.45 * lump(pcm / vec2(0.9, 0.55) + 41.0 * paperSeed.yx);
   return smoothstep(0.42, 0.74, n + 0.16 * (fract(paperSeed.x * 17.0) - 0.5));
 }
+// Gold on blue paper (its pages come as they'd be on white, but blue: js/type/columns.js): how much of it there is, as black on white.
+vec3 goldAt(vec3 t) {
+  return vec3(1.0 - clamp((t.g - 0.0245) * 2.36, 0.0, 1.0) * smoothstep(0.72, 0.55, t.g));
+}
 // The print at uv, as ink on this paper: how much of the paper's light it lets back (0 … 1). press: which way the paper
 // slopes where the letters are pressed into it.
 //  - Light goes into paper beside a letter and comes out up to a fifth of a millimetre further on, and some of it
@@ -399,6 +413,13 @@ vec3 printed(sampler2D map, vec2 uv, vec3 fibres, float pulp, out vec2 press) {
   vec3 b = textureLod(map, uv - vec2(e.x, 0.0), lod).rgb / pagePaper;
   vec3 c = textureLod(map, uv + vec2(0.0, e.y), lod).rgb / pagePaper;
   vec3 d = textureLod(map, uv - vec2(0.0, e.y), lod).rgb / pagePaper;
+  if (skinK.w > 0.0) {
+    m = goldAt(m);
+    a = goldAt(a);
+    b = goldAt(b);
+    c = goldAt(c);
+    d = goldAt(d);
+  }
   press = vec2(0.0);
   if (printK.w > 0.0) {
     vec4 k = inkAt(vec4(a.g, b.g, c.g, d.g));
@@ -475,8 +496,23 @@ void main() {
   vec2 pcm = vUv * pageSize; // this spot on the sheet, in cm from the gutter's foot (the same on both faces)
   // the sheet: its fibres (the other face is another part of the roll), and its pulp, thicker here and thinner there,
   // so that less or more gets through
-  vec3 fibres = texture2D(paperNear, pcm / ${NEAR_CM.toFixed(1)} + paperSeed * 3.1 + (front ? vec2(0.0) : vec2(0.53, 0.29))).rgb;
-  vec4 pulp = texture2D(paperFar, pcm / ${FAR_CM.toFixed(1)} + paperSeed);
+  bool across = skinK.y > 0.5 && !front;
+  vec2 roll = across ? pcm.yx : pcm;
+  vec2 rollAt = paperSeed + (across ? vec2(0.37, 0.11) : vec2(0.0));
+  vec3 fibres = texture2D(paperNear, roll / ${NEAR_CM.toFixed(1)} + rollAt * 3.1 + (front ? vec2(0.0) : vec2(0.53, 0.29))).rgb;
+  vec4 pulp = texture2D(paperFar, roll / ${FAR_CM.toFixed(1)} + rollAt);
+  vec3 skin = vec3(1.0);
+  if (skinK.x > 0.5) {
+    if (across) {
+      fibres.xy = fibres.yx;
+      pulp.xy = pulp.yx;
+    }
+    skin = texture2D(paperSkin, roll / ${FAR_CM.toFixed(1)} + rollAt).rgb / skinMean;
+    // (the inner side of a skin is whiter and smoother, and shows no hair)
+    float flesh = front == (hairSide > 0.5) ? 0.0 : skinK.z;
+    skin = mix(skin, vec3(1.05, 1.07, 1.12), flesh);
+    pulp.xy = mix(pulp.xy, vec2(0.5), 0.5 * flesh);
+  }
   // where it ends: a deckled edge, or one frayed by hands, is a fringe of fibres. On the stack the leaf under it shows there
   vec4 bend = texture2D(tBend, pcm * bendAt.xy + bendAt.zw);
   float inside = (2.0 * bend.b - 1.0) * RIM_CM + 0.03 * (fibres.b - 0.5) * step(bend.b, 0.95);
@@ -557,7 +593,7 @@ void main() {
   ghostK *= 1.0 + 0.35 * pocketTile(chart + (front ? 1.0 : 0.0), vLc, 0.0).a * (1.0 - abs(vRest));
 #endif
   vec3 col = pg * mix(vec3(1.0), ghost, ghostK);
-  if (dusk > 0.0) {
+  if (dusk > 0.0 && skinK.w < 0.5) {
     // (dark paper lets next to nothing through; a highlighter glows on it, under the print; a pen's ink turns light too)
     float solid;
     vec3 paper1 = front ? ground(mapFront, puv, vUv.x, solid) : ground(mapBack, puv, vUv.x, solid);
@@ -569,7 +605,7 @@ void main() {
     night = mix(night, mix(pen, glow, dye), ink.a);
     col = mix(col * mix(vec3(1.0), ink.rgb, ink.a), night, dusk);
   } else col *= mix(vec3(1.0), ink.rgb, ink.a);
-  vec3 sheet = paperTint * leafTint * pulp.a * (1.0 + (fibres.b - 0.5) * grainK);
+  vec3 sheet = paperTint * leafTint * skin * pulp.a * (1.0 + (fibres.b - 0.5) * grainK);
   // a touch toned at the edges, as paper ages from the outside in
   float eD = min(1.0 - vUv.x, min(vUv.y, 1.0 - vUv.y));
   sheet *= mix(vec3(0.965, 0.95, 0.915), vec3(1.0), smoothstep(0.0, 0.03, eD));
@@ -598,6 +634,14 @@ void main() {
   vec2 cg = 1.0 - 2.0 * bend.xy;
   g += (front ? cg : -cg) * bendK + press;
   col *= sheet;
+  float gold = 0.0;
+  if (skinK.w > 0.5) {
+    // (powdered gold in glue, rubbed with a tooth: partly a dull yellow, partly a mirror. A pen writes light on blue)
+    gold = smoothstep(0.1, 0.8, inked);
+    col = mix(sheet, vec3(0.40, 0.235, 0.06), gold);
+    col = mix(col, max(turned(min(ink.rgb, vec3(1.0))), 0.6 * ink.rgb), ink.a);
+    gold *= 1.0 - ink.a;
+  }
 
   vec3 N = normalize(vN);
   vec3 T = normalize(cross(vec3(0.0, 1.0, 0.0), N));
@@ -640,6 +684,11 @@ void main() {
     vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     vec2 fab = vec2(-1.04, 1.04) * (min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y) + r.zw;
     c += roomGloss * open * folioRoomEnv(toWorld * reflect(-w, n), rough) * (0.04 * fab.x + fab.y);
+  }
+  if (gold > 0.01) {
+    vec3 w = normalize(eye - vP);
+    vec3 m = normalize(n0 + 1.6 * (n - n0)); // (it lies on the fibres, and so do its glints)
+    c += gold * open * folioRoomEnv(toWorld * reflect(-w, m), 0.36 - 0.12 * fibres.b) * vec3(1.0, 0.70, 0.29) * 0.85;
   }
   gl_FragColor = vec4(folioOut(c), 1.0);
 }`,
@@ -904,6 +953,7 @@ export const PAGE_EDGE = new THREE.Color('#c9c5b9'); // book wove, cut edges
 const SILK = ['#ebe3cd', '#4a1d18'];
 /** Endpapers against the pages: a heavier stock, a little creamier. */
 export const END_TINT = new THREE.Color(0.95, 0.9, 0.79);
+export const END_OF_SKIN = new THREE.Color(0.97, 0.95, 0.92); // (what is brown already isn't lined with browner)
 
 /** A picture as a texture, one plain colour (its own average) until it has loaded. */
 export function pictureFrom(url, plain, onLoad) {
@@ -956,7 +1006,7 @@ export function dressOpenBook(mats, { cloth, maps, paper, book }) {
   e.years.value.set(paper.ageTone, paper.foxK, paper.wear, book.leaves);
   e.bookSeed.value = book.seed;
   e.pageSize.value.set(book.W, book.H);
-  u.endColor.value.copy(paper.tint).multiply(END_TINT);
+  u.endColor.value.copy(paper.tint).multiply(paper.skin ? END_OF_SKIN : END_TINT);
   u.years.value.set(paper.worn, paper.settings.age, book.seed, book.leather ? 1 : 0);
   u.paperPast.value.set(paper.ageTone, paper.foxK);
   mats.band.uniforms.silkA.value.set(SILK[0]).multiplyScalar(1 - 0.3 * paper.settings.age - 0.15 * paper.wear);
