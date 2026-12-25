@@ -10,7 +10,7 @@ import { I, B, SC, SUP, LNUM, WIDE } from './faces.js';
 import { closeUp, gatherNotes, noEnd, noSmallPrint, oldPages, slanted, underscored } from './gather.js';
 import { isMarkdown, readMd } from './md.js';
 import { SPEAKS, asPlay, capitals, fromRows, markSpeakers } from './plays.js';
-import { counted, fromReferences } from './prose.js';
+import { counted, fromReferences, isNotes } from './prose.js';
 export { decodeText, noText } from './letterset.js';
 
 const WORDS = {
@@ -350,7 +350,9 @@ function byReference(lines, story) {
   const list = lines.map((l) => l.match(/^([^\t]{1,32})\t+(.*)$/) || [l, '', l]).map(([, ref, t]) => ({ ref: ref.trim(), t: t.trim() })).filter((r) => r.t || r.ref);
   const lens = list.map((r) => r.t.length).sort((a, b) => a - b);
   // (what is said of itself isn't always so: scholia to a comedy are no verse)
-  const verse = lens[Math.floor(lens.length * 0.9)] < 75 || (!!story.inVerse && lens[lens.length >> 1] < 110);
+  // (no poem has a word cut in two at the end of every fifth line)
+  const cut = list.filter((r) => /\p{L}\p{M}*[-‐]$/u.test(r.t)).length / list.length;
+  const verse = !isNotes(story) && cut < 0.15 && (lens[Math.floor(lens.length * 0.9)] < 75 || (!!story.inVerse && lens[lens.length >> 1] < 110));
   return (verse ? fromRows : fromReferences)(list, inline, story);
 }
 

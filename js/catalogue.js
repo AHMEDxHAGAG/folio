@@ -1,7 +1,8 @@
 // The catalogue: free libraries, searched and read from without a server of Folio's own.
 //
 //   lists of its own (js/catalogue-worker.js: nothing leaves the device)   Project Gutenberg, Standard Ebooks, Perseus and
-//                                                                          First1KGreek, The Greek Library, Eulogikon
+//                                                                          First1KGreek, The Greek Library, Eulogikon,
+//                                                                          Idealism Edition
 //   asked while you type                                                   the Internet Archive's scans, Wikisource
 //
 // A page may only read from sites that allow it (CORS). gutenberg.org doesn't: its books come from the Internet Archive's
@@ -15,6 +16,7 @@ export const LIBRARIES = [
   { key: 'archive', name: 'Internet Archive', live: true },
   { key: 'standard', name: 'Standard Ebooks' },
   { key: 'wikisource', name: 'Wikisource', live: true },
+  { key: 'idealism', name: 'Idealism Edition' },
   { key: 'perseus', name: 'Perseus' },
   { key: 'greeklibrary', name: 'The Greek Library' },
   { key: 'eulogikon', name: 'Eulogikon' },
@@ -162,6 +164,11 @@ const FETCH = {
   },
   async eulogikon(row, o) {
     return new File([await github('eulogikon/ancient-greek-texts@main', [`grc/${enc(row.key)}.grc.txt`], { ...o, type: 'text/plain' })], nameFor(row, '.txt'));
+  },
+  /** Hegel, Goethe and others, a volume at a time: “hegel dtabf/GW09”. */
+  async idealism(row, o) {
+    const [who, file] = row.key.split(' ');
+    return new File([await take(`https://${who}.idealismedition.com/assets/${path(file)}.xml`, { ...o, type: 'text/xml' })], nameFor(row, '.xml'));
   },
   /** Its books lie on GitHub as what an EPUB is made of: packed here. */
   async standard(row, { step, signal }) {

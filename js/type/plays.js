@@ -286,14 +286,22 @@ export function speakersIn(texts, story) {
   const his = (k) => !!cast && cast.names.some((c) => flat(c.n).startsWith(k));
   for (const re of TOLD) {
     const count = new Map();
+    let low = 0;
+    let high = 0;
     texts.forEach((t, i) => {
       const m = t.match(re);
       const k = m && flat(m[1]);
       // (αʹ. βʹ. are numbers; so is IV.)
       if (!k || /^[ivxlcdm]+$/.test(k) || (k.length < 2 && !/^\s*(?:\[|\*\*)/.test(t))) return;
+      // (“DIOG. VIII 36 …” over a fragment: a book)
+      if (story.lang === 'grc' && k.length > 2 && !/\p{Script=Greek}/u.test(k)) return;
       if (!count.has(k)) count.set(k, { n: 0, at: i, name: m[1] });
       count.get(k).n++;
+      const next = t.slice(m[0].length).match(/\p{L}/u);
+      if (next && k.length > 4) next[0] === next[0].toLowerCase() ? low++ : high++;
     });
+    // (“〈Θαλῆς〉 ὁ Μιλήσιος ἀρχὴν …”: it is said of him, not by him)
+    if (story.lang === 'grc' && low > 1.5 * high && low > 0.5 * [...count.values()].reduce((n, c) => n + c.n, 0)) continue;
     const often = [...count.values()].filter((c) => c.n > 1);
     const total = often.reduce((n, c) => n + c.n, 0);
     // (in a dialogue whose people are known, one who speaks nearly all of it is enough)

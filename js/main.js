@@ -1383,7 +1383,7 @@ class App {
   onPointerMove(e) {
     if (this.reader.isOpen && e.pointerType === 'mouse' && !e.buttons) {
       // the mouse near the top or the bottom brings the bars; while you're close to the text, only right at the edge, and if it stays
-      const near = this.reader.zoomed;
+      const { near } = this.reader;
       clearTimeout(this.edgeT);
       if (e.clientY < (near ? 60 : 80) || e.clientY > this.height - (near ? 60 : 110)) {
         if (near && this.ui.chromeHidden) this.edgeT = setTimeout(() => this.reader.isOpen && this.ui.pokeChrome(), 200);

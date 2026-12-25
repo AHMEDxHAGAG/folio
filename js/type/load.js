@@ -1,6 +1,6 @@
 // What a book needs before it can be set: its faces, the packs of Chinese type its signs are in, where its words may be cut.
 
-import { Case, isHan, openFace } from './faces.js';
+import { Case, isHan, LATIN, openFace } from './faces.js';
 import { hyphensFor } from './hyphen.js';
 
 /** Every sign the book has (code points). */
@@ -52,6 +52,8 @@ export async function prepare(look, story, { bin, text }) {
   const f = look.faces || {};
   const open = (n) => (n ? openFace(n, bin) : null);
   const signs = signsOf(story);
+  // (〈ὅτι〉: what an editor added, in signs some take from Chinese)
+  if (!story.han) for (const [c, x] of LATIN) if (signs.delete(c)) signs.add(x);
   const han = story.han || [...signs].some(isHan);
   const [r, i, b, d, db, greek, init, song, kai] = await Promise.all([
     open(f.r || 'garamond-r'), open(f.i), open(f.b), open(f.d), open(f.db), open(f.greek), open(f.init),
@@ -76,7 +78,8 @@ export async function prepare(look, story, { bin, text }) {
     if (!spare.some((x) => x.name === n) && away.some((c) => c >= a && c < z)) spare.push(...[await maybe(n)].filter(Boolean));
   }
   if (away.some((c) => c >= 0xac00 && c < 0xd7b0) && away.some((c) => c >= 0xac00 && c < 0xd7b0 && !spare.some((x) => x.has(c)))) spare.push(...[await maybe('hangul2-r')].filter(Boolean));
-  if (away.some((c) => c < 0x530 || (c >= 0x1d00 && c < 0x3000) || c >= 0x10000)) spare.push(...[await maybe('signs-r')].filter(Boolean));
+  if (away.some((c) => c >= 0x2300 && c < 0x3000)) spare.push(...[await maybe('editor-r')].filter(Boolean));
+  if (away.some((c) => !spare.some((x) => x.has(c)) && (c < 0x530 || (c >= 0x1d00 && c < 0x3000) || c >= 0x10000))) spare.push(...[await maybe('signs-r')].filter(Boolean));
   if (lost.some((c) => c >= 0x590 && c < 0x600) || lost.some((c) => c >= 0xfb1d && c < 0xfb50)) spare.push(...[await maybe('hebrew-r'), await maybe('hebrew-b')].filter(Boolean));
   if (lost.some((c) => c >= 0x600 && c < 0x700)) spare.push(...[await maybe('arabic-r'), await maybe('arabic-b')].filter(Boolean));
   const pats = new Map();
@@ -84,5 +87,5 @@ export async function prepare(look, story, { bin, text }) {
     const langs = new Set([story.lang, story.greek || greek ? 'grc' : null].filter(Boolean));
     for (const l of langs) pats.set(l, await hyphensFor(l, (x) => text('hyph-' + x)));
   }
-  return { type: new Case({ r, i, b, d, db, greek, greekScale: f.greekScale, init, spare, han: song, kai, plain: f.plain, holes: f.holes, roman: f.roman, mono: f.mono }), hyphens: (l) => pats.get(l) || null };
+  return { type: new Case({ r, i, b, d, db, greek, greekScale: f.greekScale, init, spare, han: song, kai, plain: f.plain, holes: f.holes, roman: f.roman, mono: f.mono, chinese: !!story.han }), hyphens: (l) => pats.get(l) || null };
 }

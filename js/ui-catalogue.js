@@ -159,7 +159,7 @@ export class CatalogueUI {
 
   catRow(row, box) {
     const i = box.rows.push(row) - 1;
-    const about = [row.author, tongue(row.lang), row.more && row.lib !== 'eulogikon' && row.lib !== 'greeklibrary' ? `tr. ${row.more}` : row.more, row.volume, row.year].filter(Boolean).join(' · ');
+    const about = [row.author, tongue(row.lang), row.more && !/^(?:eulogikon|greeklibrary|idealism)$/.test(row.lib) ? `tr. ${row.more}` : row.more, row.volume, row.year].filter(Boolean).join(' · ');
     const pic = row.lib === 'archive' ? `<span class="pic"><img src="https://archive.org/services/img/${encodeURIComponent(row.key)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></span>` : '';
     return `<li><button type="button" data-row="${i}" data-src="${esc(C.sourceOf(row))}">${pic}<span class="w"><b>${esc(row.title)}</b><small>${esc(about)}</small></span><span class="state">${this.catState(row)}</span></button></li>`;
   }

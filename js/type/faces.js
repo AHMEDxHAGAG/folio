@@ -107,6 +107,8 @@ export function openFace(name, read) {
 export const OTHER = new Map([...'爲為顔顏讬託昬昏飈飆麏麇釒金絶絕衆眾羣群峯峰逈迥裏裡床牀啓啟强強说說秘祕叙敘减減决決凉涼净淨况況鉤鈎卻却厩廄'.matchAll(/(.)(.)/gu)].flatMap(([, a, b]) => [[a.codePointAt(0), b.codePointAt(0)], [b.codePointAt(0), a.codePointAt(0)]]));
 /** Chinese signs, and what stands among them. */
 export const isHan = (c) => (c >= 0x2e80 && c < 0xa000) || (c >= 0xf900 && c < 0xfb00) || (c >= 0xfe30 && c < 0xfe50) || (c >= 0xff00 && c < 0xfff0) || (c >= 0x20000 && c < 0x32000);
+/** Chinese signs in a book that isn't: brackets an editor put round a word, a wide hyphen. */
+export const LATIN = new Map([[0x3008, 0x27e8], [0x3009, 0x27e9], [0x2329, 0x27e8], [0x232a, 0x27e9], [0xff0d, 0x2d]]);
 const isGreek = (c) => (c >= 0x370 && c < 0x400) || (c >= 0x1f00 && c < 0x2000);
 // small capitals of a face without them: capitals, a little smaller
 const SMALL = 0.78;
@@ -116,7 +118,8 @@ const RAISE = { sup: 0.36, size: 0.62 };
  * The faces an edition is set in: roman, italic, bold, a Greek of its own, and what stands in where a sign is missing.
  */
 export class Case {
-  constructor({ r, i, b, d = null, db = null, greek = null, greekScale = 1, spare = [], han = null, kai = null, init = null, plain = false, holes = '', roman = false, mono = false }) {
+  constructor({ r, i, b, d = null, db = null, greek = null, greekScale = 1, spare = [], han = null, kai = null, init = null, plain = false, holes = '', roman = false, mono = false, chinese = false }) {
+    this.chinese = chinese;
     this.r = r;
     this.i = i || r;
     this.b = b || r;
@@ -251,7 +254,8 @@ export class Case {
       let ch = chars[k];
       const says = ch === 'ſ' ? 's' : said[k];
       let cp = ch.codePointAt(0);
-      if (cp === 0xad || cp === 0x200b || cp === 0x2060 || (cp >= 0xfe00 && cp < 0xfe10)) continue;
+      if (cp === 0xad || cp === 0x200b || cp === 0x2060 || cp === 0xfeff || (cp >= 0xfe00 && cp < 0xfe10)) continue;
+      if (!this.chinese && LATIN.has(cp)) cp = LATIN.get(cp);
       if (cp === 0x2009 || cp === 0x200a) {
         w += 0.16;
         continue;

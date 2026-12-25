@@ -1,9 +1,9 @@
 // The catalogue's own lists (assets/catalogue, made by tools/catalogue/build.py), and the search in them: all of it on the device.
 //   in:  { id, words, lib, lang, from, many }     out: { id, total, rows: [{ lib, title, author, lang, key, more }], langs: [[code, how many]] }
 
-const LISTS = ['standard', 'gutenberg', 'perseus', 'greeklibrary', 'eulogikon'];
+const LISTS = ['standard', 'gutenberg', 'idealism', 'perseus', 'greeklibrary', 'eulogikon'];
 // (of two that fit equally well: the one that is set with more care, or proofread)
-const FIRST = { standard: 6, gutenberg: 4, perseus: 3, eulogikon: 2, greeklibrary: 1 };
+const FIRST = { standard: 6, gutenberg: 4, idealism: 4, perseus: 3, eulogikon: 2, greeklibrary: 1 };
 const lists = new Map();
 
 const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f\u0591-\u05c7\u064b-\u065f\u0670ʼ’'`]/g, '').toLowerCase().replace(/ς/g, 'σ').replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/œ/g, 'oe').replace(/ø/g, 'o').replace(/ł/g, 'l');

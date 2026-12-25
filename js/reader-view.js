@@ -2,7 +2,9 @@
 // goes: the book stays the open book it is, you only look at one of its pages, on to the other, and with the leaf as it
 // turns. Closer than that (zoomed in), a page you turn to is read from its top. Mixed into Reader (reader.js).
 import * as THREE from 'three';
+import { NR } from './airleaf.js';
 import { clamp, lerp } from './anim.js';
+import { NARC, STATIONS } from './block.js';
 import { FLAG } from './markers.js';
 import { DEG } from './reader-common.js';
 
@@ -12,6 +14,8 @@ const NEAR = 1.05; // zoomed in from here on (against the page or the book at re
 const SOFT = { usual: 0.14, slide: 0.17, ride: 0.045 }; // s: how closely the view follows (in your hand: at once)
 const MARGIN = 0.88; // of a page's width from the spine: its outer margin begins (where the print ends, if that is known)
 const SIDE = 0.1; // of the screen's width, at either side
+const SPARE = 0.07; // so much of a page may be off the screen, and it's still whole: there is nothing on it but paper
+const INSET = 0.025; // of the screen: how far in from its side the lines begin on a page you come to
 
 const _p = new THREE.Vector3();
 const _view = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), scale: 1 };
@@ -34,6 +38,21 @@ export class View {
   }
   get zoomed() {
     return this.zoomTarget > this.rest.z * NEAR;
+  }
+
+  /** All that you're shown at rest is on the screen: a little closer than that, the book is still handled as at rest. */
+  get whole() {
+    if (!this.zoomed) return true;
+    const { width: W, height: H } = this.app;
+    const k = this.worldPerPx(this.zoomTarget);
+    return (this.solo ? [this.side] : [0, 1]).every((side) => {
+      const p = this.pageAt(side, this.zoomTarget);
+      return p.w / 2 + Math.abs(p.x - this.panTarget.x) / k - W / 2 < SPARE * p.w && p.h / 2 + Math.abs(p.y - this.panTarget.y) / k - H / 2 < SPARE * p.h;
+    });
+  }
+  /** So close that it isn't. */
+  get near() {
+    return !this.whole;
   }
 
   /** A page at zoom z: where the view has to go to have it in the middle (x, y), and how large it is there (w, h, in px). */
@@ -110,17 +129,26 @@ export class View {
     return clamp(s, 0, this.d.leaves);
   }
 
-  /** The other page of the open two is the next one, that way? */
+  /** The page you look at: the one you're shown, or, close to both, the one in the middle of the screen (on the way that
+   *  way, if the spine is there). */
+  facing(dir = 0) {
+    if (this.solo) return this.side;
+    const x = this.panTarget.x / (this.d.Wp * this.root.scale.x);
+    return Math.abs(x) < 0.1 && dir ? (dir > 0 ? 0 : 1) : x > 0 ? 1 : 0;
+  }
+
+  /** The other page of the open two is the next one, that way? (With both before you, on is over the leaf.) */
   across(dir) {
-    if (!this.solo || (dir > 0) === (this.side === 1)) return false;
-    return this.sideOf(this.ahead, 1 - this.side) !== this.side;
+    const side = this.facing(dir);
+    if ((dir > 0) === (side === 1) || (!this.solo && this.whole)) return false;
+    return this.sideOf(this.ahead, 1 - side) !== side;
   }
 
   /** On by a page: over to the other one of the two, or over the leaf. */
   step(dir) {
     if (!this.canTurn()) return false;
     if (!this.across(dir)) return this.turnOne(dir);
-    this.look(1 - this.side, dir);
+    this.look(1 - this.facing(dir), dir);
     this.app.ui.restChrome();
     return true;
   }
@@ -128,12 +156,12 @@ export class View {
   /** Look at that page. dir: come to it reading on (+1) or back (−1), or 0. head: asked for by its number, it's read from its top. */
   look(side, dir = 0, head = false) {
     this.dropPicked();
-    const was = this.zoomed && this.spot();
+    const was = this.zoomed && this.spot(this.ahead); // (a leaf may still be coming down)
     this.side = side;
     this.riding = null;
     this.setRest();
     if (was && head) this.arrive(1, side);
-    else if (was) this.comeTo(dir, side, was);
+    else if (was) this.comeTo(dir, side, was, true);
     else this.home();
     this.looked();
   }
@@ -148,6 +176,8 @@ export class View {
   /** A leaf goes over by itself, or is let go to: the view goes with it to the page it uncovers. */
   turning(fl) {
     if (this.zoomed) {
+      // (both pages whole before you: the view stays as it is)
+      if (!this.solo && this.whole) return void (this.cameFrom = null);
       const was = this.spot(this.ahead - fl.dir);
       if (this.alone) this.side = fl.dir > 0 ? 0 : 1;
       this.setRest();
@@ -198,12 +228,15 @@ export class View {
     this.app.invalidate();
   }
 
-  /** Zoomed in, on to a page or back to one; straight back to the one you came from, to where you were on it. */
-  comeTo(dir, side, was) {
+  /** Zoomed in, on to a page or back to one; straight back to the one you came from, to where you were on it (to those lines, if
+   *  they began outside the screen). */
+  comeTo(dir, side, was, same = this.alone > 0) {
     const l = this.cameFrom;
     this.cameFrom = was;
-    if (l && l.s === this.ahead && (!this.alone || l.side === side)) this.toSpot(l);
-    else this.arrive(this.meta.rtl ? -dir : dir, side);
+    if (l && l.s === this.ahead && (!same || l.side === side)) {
+      this.toSpot(l);
+      this.toLines(l.side, this.ahead, null, true);
+    } else this.arrive(this.meta.rtl ? -dir : dir, side);
   }
 
   /** Moved about by hand: the page in the middle of the screen is the one you're at. */
@@ -220,7 +253,7 @@ export class View {
    *  what lies round the book, or at the very side of the screen. +1 on, −1 back, 0 neither. */
   turnAt(x, y) {
     const at = x / this.app.width;
-    if (this.zoomed) {
+    if (this.near) {
       const bp = this.bookPoint(x, y);
       if (bp && Math.abs(bp.y) > this.d.Hp / 2) return bp.x < 0 ? -1 : 1;
       const beside = this.besideText(bp);
@@ -260,20 +293,84 @@ export class View {
     const z = this.zoomTarget;
     const p = this.pageAt(side, z);
     const u = this.worldPerPx(z);
-    const { width: W, height: H } = this.app;
-    let { x, y } = p;
-    if (p.w > W) {
-      // (from the text's own left edge, where that is known)
-      const n = this.spreadPages(s)[side ? 'right' : 'left'];
-      const t = this.text && n && this.text.words(n);
-      const from = t && t.lines.length ? clamp(Math.min(...t.lines.map((l) => l.x0)) - 0.02, 0, 0.25) : 0.05;
-      x += (Math.min(from * p.w, p.w - W) - (p.w - W) / 2) * u;
+    const { height: H } = this.app;
+    let { y } = p;
+    if (p.h > H) {
+      // (a chapter that begins far down, or ends soon: to its first line, its last)
+      const c = this.printed(this.spreadPages(s)[side ? 'right' : 'left']);
+      const empty = c ? (dir < 0 ? 1 - c.end : c.top) * p.h : 0;
+      const off = empty > 0.35 * H ? Math.min(empty - 0.12 * H, p.h - H) : 0;
+      y += (dir < 0 ? -1 : 1) * ((p.h - H) / 2 - off) * u;
     }
-    if (p.h > H) y += (dir < 0 ? -1 : 1) * ((p.h - H) / 2) * u;
-    this.panTarget.set(x, y);
-    this.clampPan();
+    this.panTarget.set(p.x, y);
+    this.toLines(side, s, () => this.arrive(dir, side, s));
     this.panSoft = SOFT.slide;
     this.app.invalidate();
+  }
+
+  /**
+   * Sideways to where the lines of a page begin (in a book read from right to left: at their right end); all of them, if there's
+   * room. again: what to do when its words, still on their way, have come and you haven't moved. keep: not at all, if they begin
+   * on the screen already.
+   */
+  toLines(side, s = this.ahead, again = null, keep = false) {
+    const { width: W } = this.app;
+    const n = this.spreadPages(s)[side ? 'right' : 'left'];
+    const go = () => {
+      const c = this.printed(n);
+      const a = this.edgeAt(side, c ? c.l : 0.05);
+      const b = this.edgeAt(side, c ? c.r : 0.95);
+      const inset = Math.max(10, INSET * W);
+      const from = this.meta.rtl ? W / 2 - (b.x - this.panTarget.x) / b.per : W / 2 + (a.x - this.panTarget.x) / a.per;
+      if (keep && from > 0 && from < 0.4 * W) return;
+      if ((b.x - a.x) / Math.min(a.per, b.per) <= W - 2 * inset) this.panTarget.x = c ? (a.x + b.x) / 2 : this.pageAt(side, this.zoomTarget).x;
+      else this.panTarget.x = this.meta.rtl ? b.x - (W / 2 - inset) * b.per : a.x + (W / 2 - inset) * a.per;
+      this.clampPan();
+      this.app.invalidate();
+    };
+    go();
+    if (!this.text || !n || this.text.words(n)) return;
+    const { x, y } = this.panTarget;
+    const z = this.zoomTarget;
+    this.text.words(n, () => {
+      const t = this.panTarget;
+      if (this.phase === 'reading' && t.x === x && t.y === y && this.zoomTarget === z && !this.pointers.size && this.printed(n)) (again || go)();
+    });
+  }
+
+  /** The print on page n: { l, r, top, end } of its width and height (not the numbers beside it), or null while that isn't known. */
+  printed(n) {
+    const t = this.text && n ? this.text.words(n) : null;
+    if (!t || t.lines.length < 2) return null;
+    const { lines } = t;
+    const most = Math.max(...lines.map((q) => q.x1 - q.x0));
+    const body = lines.filter((q) => q.x1 - q.x0 > 0.3 * most);
+    const l = Math.min(...body.map((q) => q.x0));
+    const r = Math.max(...body.map((q) => q.x1));
+    return r - l > 0.1 ? { l, r, top: Math.min(...lines.map((q) => q.y0)), end: Math.max(...lines.map((q) => q.y1)) } : null;
+  }
+
+  /** A line down a page, u of its width from its left: where the view has to go to have it in the middle of the screen, and how far
+   *  a px is there. As the paper lies: near the spine it bends down and in. */
+  edgeAt(side, u) {
+    const { d, app } = this;
+    const z = this.zoomTarget;
+    const { pos, quat, scale } = this.readPose(_view, z);
+    const out = side ? u : 1 - u;
+    let x = (side ? 1 : -1) * out * d.Wp;
+    let h = d.tp * 0.5;
+    const n = this.spreadPages()[side ? 'right' : 'left'];
+    const leaf = n && this.leafOf.get(this.leafWith(n));
+    if (leaf && leaf.resting) {
+      let i = 0;
+      while (i < NARC - 1 && STATIONS[i + 1] < out) i++;
+      const f = clamp((out - STATIONS[i]) / (STATIONS[i + 1] - STATIONS[i]), 0, 1);
+      const at = 3 * ((NR >> 1) * (NARC + 1) + i);
+      x = lerp(leaf.P[at], leaf.P[at + 3], f);
+      h = lerp(leaf.P[at + 2], leaf.P[at + 5], f);
+    }
+    const q = _p.set(x, 0, h).sub(d.center).multiplyScalar(scale).applyQuaternion(quat).add(pos);
+    return { x: q.x - app.cameraBase.x, per: (2 * Math.tan((app.camera.fov * DEG) / 2) * (app.cameraBase.z - q.z)) / (app.height * z) };
   }
 
   /** Zoomed in: a spot of a page to the middle of the screen. */

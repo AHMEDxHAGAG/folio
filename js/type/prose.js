@@ -5,7 +5,7 @@
 // pieces: [{ path: [{ k: kind or '', n: '12', t: its name, if it has one }], t or runs, who (speaks), go (true: it goes on in the
 //   paragraph before, false: it begins one, else what stands there tells), cls }]
 
-import { B, I, LNUM, SUP } from './faces.js';
+import { B, I, LNUM, SUP, WIDE } from './faces.js';
 import { greekNumber } from './letters.js';
 import { capitals, flat, rolesOf, speakersIn, wordsOf } from './plays.js';
 
@@ -128,6 +128,22 @@ function rolesFor(pieces) {
     }
     if (role === 'h' && above !== 'h') role = 'p';
     if (role === 'p' && size > 14000 && above === 'h') role = 'h';
+    // (what stands in a unit is whole, and short: a maxim, a fragment; the pages of a book end anywhere)
+    if (role === 'm' && /^level-/.test(kind) && units > 4 && (size < 260 || pieces.scraps)) {
+      let [ends, all, was, now] = [0, 0, null, ''];
+      for (const x of [...pieces, null]) {
+        const u = x && x.path[k] ? x.path.slice(0, k + 1).map((q) => q.n).join('|') : null;
+        if (was !== null && u !== was) (all++, (ends += ended(now) ? 1 : 0));
+        if (x) now = x.t !== undefined ? x.t : wordsOf(x.runs);
+        was = u;
+      }
+      if (ends > 0.85 * all) role = 'p';
+    }
+    // (Lucian's: each little dialogue is named after those who speak in it, its sections stand under that)
+    if (k === 0 && k < deep - 1 && units > 1 && titled.length > 0.9 * pieces.length && pieces.some((x) => x.who)) {
+      role = 'h';
+      if (size < 4000) roles.short = true;
+    }
     if (role !== '0') above = role;
     roles.push(role);
   }
@@ -162,6 +178,13 @@ const whole = (runs, lang, known) => {
     return { ...r, t: r.t.replace(/(\p{L}+)[-‐‑] (\p{Ll}+)/gu, (m, a, b) => (known().has((a + b).toLowerCase()) ? a + b : m)) };
   });
 };
+
+/** What is to be spaced out, between two signs no text has: as runs that are. */
+export const SPACED = ['\ue010', '\ue011'];
+export const spaced = (runs) => (runs.some((r) => r.t && /[\ue010\ue011]/.test(r.t)) ? runs.flatMap((r) => {
+  if (!r.t || !/[\ue010\ue011]/.test(r.t)) return [r];
+  return r.t.split(/(\ue010[^\ue011]*\ue011?)/).map((t) => ({ ...r, t: t.replace(/[\ue010\ue011]/g, ''), ...(t[0] === SPACED[0] && { s: (r.s || 0) | WIDE }) })).filter((x) => x.t);
+}) : runs);
 
 /** Letters with a line under each (how some write what was printed wide, or slanted) as slanted ones. */
 export function underlined(runs) {
@@ -210,27 +233,44 @@ function join(a, b, hard = true) {
   a.push(...b);
 }
 
-/** Verse, or prose cut into the lines of a printed page? Its lines end where a clause does far more often, and cut no words. */
-function isVerse(lines, lang) {
+/** Notes on a text, by those who have read it: never verse, though each is short and ends with a stop. */
+export const isNotes = (story) => /\bscholi|\bgloss(?:ae|es\b|ary)|\blexic|σχόλια|γλῶσσαι/iu.test(`${story.title} ${story.subtitle || ''} ${story.author || ''}`);
+
+/**
+ * Verse, or prose cut into the lines of a printed page? Its lines end where a clause does far more often, and cut no words.
+ * poet: what the library itself says of the author (true: a poet, false: he wrote prose, null: nothing).
+ */
+export function isVerse(lines, lang, poet = null) {
+  if (!lines.length) return false;
   const some = lines.filter((_, i) => i % Math.ceil(lines.length / 600) === 0);
-  const cut = some.filter((l) => /\p{L}[-‐]\s*$/u.test(l)).length / some.length;
-  if (cut > 0.04) return false;
+  const cut = lines.filter((l) => /\p{L}\p{M}*[-‐]\s*$/u.test(l)).length / lines.length;
   const lens = lines.map((l) => l.trim().length).sort((a, b) => a - b);
-  if (lens[Math.floor(lens.length * 0.9)] > 78) return false;
+  const most = lens[Math.floor(lens.length * 0.9)];
+  // (no Greek verse is longer: nine lines in ten of any poet have less than 55 letters)
+  if (most > (/^(?:grc|el)$/.test(lang) && !poet ? 62 : 78)) return false;
+  // (editors divide lyric poems within words, but into lines of every length; a printed page's are all as long)
+  if (cut > 0.04) return !!poet && cut < 0.2 && (cut < 0.08 || most > 1.2 * lens[lens.length >> 1]);
+  if (poet) return true;
+  if (cut > 0.015) return false;
   const stops = some.filter((l) => /[.,;:·!?]["”»’')\]]*\s*$/.test(l)).length / some.length;
-  return stops > 0.3 || capitals(lines.slice(0, 800), lang) > 12;
+  return poet === false ? stops > 0.4 : stops > 0.3 || capitals(lines.slice(0, 800), lang) > 12;
 }
 
 /** pieces → blocks. say(t) → runs. */
 export function flow(pieces, say, story) {
   const list = pieces.filter((x) => (x.t !== undefined ? x.t.trim() : x.runs && x.runs.length) || x.path.some((p) => p.t));
   // (scholia, a lexicon, definitions: every piece is about a word that stands before it)
-  const text = (x) => (x.t !== undefined ? x.t : wordsOf(x.runs));
+  const text = (x) => (x.t !== undefined ? x.t.replace(/[\ue010\ue011]/g, '') : wordsOf(x.runs));
   // (lines of a printed page are pieces of nothing)
   list.lemmas = !list.some((x) => x.path.some((p) => ROLE[p.k] === 'l')) && (story.entries || /schol|lexic|glossar|definition|ὅροι|σχόλια|λέξ|λεξικ/i.test(`${story.title} ${story.subtitle || ''}`) || list.filter((x) => /^[^.]{1,60}(?:\]|\s:\s|·\s)/.test(text(x))).length > 0.6 * list.length);
+  list.scraps = /fragment|testimoni|sentent|gnom|proverb|apophth|γνῶμαι|ἀποσπάσμα/iu.test(`${story.title} ${story.subtitle || ''}`);
   const roles = rolesFor(list);
+  // (some editions begin a sentence with a capital, some only a paragraph)
+  let [great, small] = [0, 0];
+  for (const x of list) for (const m of text(x).matchAll(/\p{L}{2}\.\s+(\p{L})/gu)) m[1] === m[1].toLowerCase() ? small++ : great++;
   const line = roles.indexOf('l');
-  const verse = line >= 0 && list.length > 7 && isVerse(list.map(text), story.lang);
+  const poet = story.poet ?? null;
+  const verse = line >= 0 && !isNotes(story) && list.length > (poet ? 1 : 7) && isVerse(list.filter((x) => !x.title).map(text), story.lang, poet);
   const sizes = list.reduce((n, x) => n + text(x).length, 0) / Math.max(1, list.length);
   // (does the source itself say where paragraphs begin? then nothing is guessed)
   const told = list.some((x) => x.go === true || x.go === false);
@@ -243,7 +283,7 @@ export function flow(pieces, say, story) {
   let who = '';
   const begin = (b) => (out.push((par = b)), par);
   for (const x of list) {
-    let runs = whole(underlined(x.runs || say(x.t.replace(/\s+/g, ' '))), story.lang, known);
+    let runs = whole(spaced(underlined(x.runs || say(x.t.replace(/\s+/g, ' ')))), story.lang, known);
     // (his name again at the top of the next page: he is still speaking)
     let on = false;
     if (x.who && x.who === who && par) on = true;
@@ -266,7 +306,7 @@ export function flow(pieces, say, story) {
       if (role === 'h' || (p.t && role !== 'p')) {
         const deep = roles.slice(0, k).filter((r) => r === 'h').length;
         const name = p.t || (deep && !p.k ? p.n : (story.bookName || bookName(story))(p.n, p.k || 'book'));
-        const top = deep === 0 && role === 'h';
+        const top = deep === 0 && role === 'h' && !roles.short;
         out.push({ k: 'h', lvl: top ? 0 : 1, lvl0: deep + 1, depth: deep, open: top, runs: say(name) });
         par = null;
       } else if (role === 'p') {
@@ -283,7 +323,7 @@ export function flow(pieces, say, story) {
     const words = caps ? all.slice(0, caps).trim().split(/\s+/).length : 0;
     if (x.title || (caps > 8 && all.length > caps + 60 && (words > 1 || !out.length) && /\p{Lu}{4}/u.test(all.slice(0, caps)))) {
       const cut = !x.title ? caps : all.length < 130 ? all.length : caps > 5 ? caps : (all.match(/^[^,·;]{3,48}\.(?=\s+\S)/u) || [''])[0].length;
-      if (cut) out.push({ k: 'h', lvl: 1, lvl0: 2, depth: 1, open: false, runs: cut === all.length ? runs : say(all.slice(0, cut)) });
+      if (cut) out.push({ k: 'h', ...(x.top ? { lvl: 0, lvl0: 1, depth: 0, open: true } : { lvl: 1, lvl0: 2, depth: 1, open: false }), runs: cut === all.length ? runs : say(all.slice(0, cut)) });
       par = null;
       if (cut === all.length) continue;
       if (cut) runs = say(all.slice(cut).trim());
@@ -300,7 +340,7 @@ export function flow(pieces, say, story) {
     }
     if (verse) {
       const n = x.path[line] ? x.path[line].n : '';
-      out.push({ k: 'p', cls: 'verse', in: 0, runs, ...(+n % 5 === 0 && +n && { no: n }) });
+      out.push({ k: 'p', cls: 'verse', in: 0, runs, ...(+n % 5 === 0 && +n && { no: n }), ...(x.who && !on && { who: x.who }) });
       par = null;
       continue;
     }
@@ -322,8 +362,11 @@ export function flow(pieces, say, story) {
     let go = x.who && !on ? false : on ? true : x.go !== undefined ? x.go : fresh ? open : open || (told ? false : list.lemmas ? false : count < (sizes > 320 ? 260 : 700));
     // (a page ended in the middle of a sentence, and with it the paragraph of whoever typed it)
     if (!go && !x.who && x.go === false && open && !x.item && /^\s*[\p{Ll}]/u.test(said(runs))) go = true;
+    // (where it is only guessed, none begins with a small letter)
+    const low = great > small && !told && !x.who && par && !x.item && x.go === undefined && /^[\s“"‘«(—–-]*\p{Ll}/u.test(said(runs));
+    if (low) go = true;
     // (nobody says where: then a long one ends with the next sentence that ends where the edition divides, unless it is somebody's words)
-    if (go && !open && par && count > (story.paras ? 4200 : 2200) && (count > 6000 || even(said(par.runs)))) go = false;
+    if (go && !open && !low && par && count > (story.paras ? 4200 : 2200) && (count > 6000 || even(said(par.runs)))) go = false;
     if (par && go && !x.cls && !par.cls) {
       join(par.runs, runs, line >= 0 || /^(?:grc|el)$/.test(story.lang));
       count += said(runs).length;
@@ -411,7 +454,7 @@ export function parted(out) {
 export function braced(out, say) {
   for (let i = 0; i < out.length; i++) {
     const b = out[i];
-    const m = b.k === 'p' && b.runs[0] && said(b.runs).match(/^\s*\{([^{}]{3,400})\}\s*/);
+    const m = b.k === 'p' && b.runs[0] && said(b.runs).match(/^\s*\{(?!\s*\p{Ll})([^{}]{3,400})\}\s*/u);
     if (!m) continue;
     let cut = m[0].length;
     const rest = [];

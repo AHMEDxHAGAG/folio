@@ -93,7 +93,7 @@ export class Gestures {
     // palm rejection: while the Pencil writes (and a moment after), a resting hand is not a gesture
     const hand = e.pointerType === 'touch' && !!this.tool && this.app.penSeen;
     const just = hand && ts - this.penUpAt < HAND.just;
-    if (hand && ((this.drawing && this.drawing.pen) || (just && !this.zoomed) || Math.max(e.width || 0, e.height || 0) > HAND.palm)) return;
+    if (hand && ((this.drawing && this.drawing.pen) || (just && !this.near) || Math.max(e.width || 0, e.height || 0) > HAND.palm)) return;
     if (e.pointerType === 'pen' && this.tool && this.phase === 'reading') {
       // the hand came down first: forget it rather than read hand + pencil as a pinch
       for (const [id, q] of this.pointers) if (q.type === 'touch') this.pointers.delete(id);
@@ -166,7 +166,8 @@ export class Gestures {
       }
     }
 
-    const { zoomed } = this;
+    // (a little closer, with both pages still whole: as at rest)
+    const zoomed = this.solo ? this.zoomed : this.near;
     const far = hand ? (just ? HAND.farther : HAND.far) : e.pointerType === 'mouse' && zoomed ? STILL.mouse : STILL.touch;
     if (hand) {
       this.gesture = { mode: 'pending', zoomed, hand, quiet, far };
@@ -313,7 +314,8 @@ export class Gestures {
         } else if (this.flights.length) {
           g.mode = (dir > 0 ? this.next() : this.prev()) ? 'queued' : 'none';
         } else g.mode = 'none';
-      } else g.mode = 'none';
+      } else if (this.zoomed) this.startPan(g, p.x0 + (dx / gone) * g.far, p.y0 + (dy / gone) * g.far);
+      else g.mode = 'none';
     }
     if (g.mode === 'slide') this.slide(g, dx);
     if (g.mode === 'pan') {
@@ -440,7 +442,7 @@ export class Gestures {
     const n = this.flights.length;
     this.lastTap = { t: now, x, y, turned: null, bars: false };
     let dir = 0;
-    if (type === 'mouse' && !this.zoomed && !this.solo) {
+    if (type === 'mouse' && !this.near && !this.solo) {
       // click a page, or beside the book: on the right → forward, on the left → back
       const hit = this.hitPage(x, y);
       const bp = !hit && this.bookPoint(x, y);
@@ -460,7 +462,7 @@ export class Gestures {
 
   /** The outer fifth of a page and beyond, where a tap only ever turns (one page in view: of the screen). */
   inMargin(x, y) {
-    if (this.zoomed) return this.turnAt(x, y) !== 0;
+    if (this.near) return this.turnAt(x, y) !== 0;
     if (this.solo) return Math.abs(x / this.app.width - 0.5) > 0.4;
     const bp = this.bookPoint(x, y);
     return !bp || Math.abs(bp.x) > this.d.Wp * 0.8;
@@ -475,7 +477,7 @@ export class Gestures {
       this.app.canvas.style.cursor = 'pointer';
       return;
     }
-    if (this.tool || this.flights.length || this.fan || this.zoomed) {
+    if (this.tool || this.flights.length || this.fan || (this.solo ? this.zoomed : this.near)) {
       h.target = 0;
     } else {
       // where it is over the page (the raised leaf itself is in the way: by its place over the book)
@@ -497,7 +499,7 @@ export class Gestures {
       } else h.target = 0;
     }
     // (zoomed in, it says what a click does: on the text it takes hold of the page, beside it it turns)
-    this.app.canvas.style.cursor = this.tool ? 'crosshair' : this.zoomed ? (this.turnAt(x, y) ? 'pointer' : 'grab') : h.target > 0 ? 'grab' : 'default';
+    this.app.canvas.style.cursor = this.tool ? 'crosshair' : this.near ? (this.turnAt(x, y) ? 'pointer' : 'grab') : h.target > 0 ? 'grab' : 'default';
   }
 
 

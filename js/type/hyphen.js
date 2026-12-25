@@ -46,10 +46,13 @@ export class Hyphens {
 const NONE = [];
 
 // how much of a word must stand on either side
-const LEAST = { en: [2, 3], 'en-gb': [2, 3], de: [2, 2], 'de-1901': [2, 2], la: [2, 2], fr: [2, 3], it: [2, 2], grc: [2, 2], el: [2, 2], es: [2, 2] };
+const LEAST = { en: [2, 3], 'en-gb': [2, 3], de: [2, 2], 'de-1901': [2, 2], la: [2, 2], fr: [2, 3], it: [2, 2], grc: [2, 2], el: [2, 2], es: [2, 2], pt: [2, 3], nl: [2, 2], pl: [2, 2], sv: [2, 2], da: [2, 2], nb: [2, 2] };
+const SAME = { no: 'nb', nn: 'nb' }; // (one table for both kinds of Norwegian)
 
 /** The patterns for a language ('en', 'de', 'grc' …), or null. `read(name)` gives the file's text. */
 export function hyphensFor(lang, read) {
+  // (“pt-BR” as “pt”)
+  if (!LEAST[lang]) lang = [lang, String(lang).split('-')[0]].map((l) => SAME[l] || l).find((l) => LEAST[l]);
   if (!LEAST[lang]) return Promise.resolve(null);
   if (!sets.has(lang)) sets.set(lang, read(lang).then((t) => new Hyphens(t, ...LEAST[lang])).catch(() => (sets.delete(lang), null)));
   return sets.get(lang);
