@@ -3,7 +3,7 @@
 // ahead are got ready while you read, and what is done is kept (pagestore.js). Mixed into Reader (reader.js).
 import { canvasTexture } from './textures.js';
 import { clamp } from './anim.js';
-import { canvasToBlob, innerMargin, innerOf, marginTone, openPdf, renderPageToCanvas, renderQueue, TONE_V, toneOf } from './pdfdoc.js';
+import { canvasToBlob, innerMargin, innerOf, marginTone, openBookPdf, renderPageToCanvas, renderQueue, TONE_V, toneOf } from './pdfdoc.js';
 import { firstInside, onRight } from './leaves.js';
 import * as pagestore from './pagestore.js';
 import * as store from './store.js';
@@ -240,7 +240,7 @@ export class Pages {
     const { visit } = this;
     try {
       const blob = await store.getFile(this.meta.id);
-      const doc = await openPdf(await blob.arrayBuffer());
+      const doc = await openBookPdf(await blob.arrayBuffer(), this.meta);
       if (this.visit !== visit) return doc.destroy();
       this.docs.push(doc);
       renderQueue.lanes = 2;

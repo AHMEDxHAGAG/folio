@@ -14,15 +14,16 @@ export function isMarkdown(s, name = '') {
   return heads > 1 && (/\]\((?:https?|#|\.)|\*\*\S|^```|^> |^---\n[\s\S]{0,2000}?\n---$|^\|.*\|$/m.test(bit) || heads > 3 || (!/^#(?![# ])/m.test(bit) && (bit.match(/^#{1,6} .*$/gm) || []).every((x) => x.length < 60) && heads < 0.1 * bit.split('\n').length));
 }
 
-const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: '\u00a0', mdash: '—', ndash: '–', hellip: '…', copy: '©', apos: "'" };
-const entity = (t) => t.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (m, d, x, n) => (d ? String.fromCodePoint(+d) : x ? String.fromCodePoint(parseInt(x, 16)) : NAMED[n] ?? m));
+const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: '\u00a0', mdash: '—', ndash: '–', hellip: '…', copy: '©', apos: "'", lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»', bdquo: '„', sbquo: '‚', deg: '°', middot: '·', bull: '•', times: '×', frac12: '½', frac14: '¼', frac34: '¾', sect: '§', para: '¶', dagger: '†', shy: '\u00ad', ensp: ' ', emsp: ' ', thinsp: '\u2009', euro: '€', pound: '£', rarr: '→', larr: '←', iexcl: '¡', iquest: '¿', szlig: 'ß', aelig: 'æ', AElig: 'Æ', oelig: 'œ', OElig: 'Œ', oslash: 'ø', Oslash: 'Ø', eth: 'ð', thorn: 'þ', hearts: '♥' };
+const OVER = { acute: '\u0301', grave: '\u0300', circ: '\u0302', uml: '\u0308', tilde: '\u0303', cedil: '\u0327', ring: '\u030a', caron: '\u030c' };
+const entity = (t) => t.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (m, d, x, n) => (d ? String.fromCodePoint(+d) : x ? String.fromCodePoint(parseInt(x, 16)) : NAMED[n] ?? (/^[a-z](?:acute|grave|circ|uml|tilde|cedil|ring|caron)$/i.test(n) ? (n[0] + OVER[n.slice(1)]).normalize('NFC') : m)));
 
 /** A line's marks as runs. */
 function spans(src, notes) {
   const runs = [];
   const push = (t, s) => t && runs.push({ t: entity(t), s });
   const go = (t, st) => {
-    const re = /\\([\\`*_{}[\]()#+.!|<>~-])|(`+)([\s\S]*?[^`])\2(?!`)|!\[([^\]]*)\]\([^)]*\)|\[\^([^\]\s]+)\]|\[((?:[^[\]]|\[[^\]]*\])+)\](?:\([^()\s]*(?:\([^)]*\)[^()\s]*)?(?:\s+["'][^)]*["'])?\)|\[[^\]]*\])|<((?:https?:\/\/|mailto:)[^>\s]+)>|<br\s*\/?>|<\/?[a-z][^>]*>|(\*\*|__)(?=\S)([\s\S]*?\S)\8(?![\p{L}\p{N}]|\*)|(\*|_)(?=\S)((?:\*\*[^*]+\*\*|(?!\10)[\s\S])*?\S)\10(?![\p{L}\p{N}])|~~(?=\S)([\s\S]*?\S)~~|\n/gu;
+    const re = /\\([\\`*_{}[\]()#+.!|<>~-])|(`+)([\s\S]*?[^`])\2(?!`)|!\[([^\]]*)\]\([^)]*\)|\[\^([^\]\s]+)\]|\[((?:[^[\]]|\[[^\]]*\])+)\](?:\([^()\s]*(?:\([^)]*\)[^()\s]*)?(?:\s+["'][^)]*["'])?\)|\[[^\]]*\])|<((?:https?:\/\/|mailto:)[^>\s]+)>|<br\s*\/?>|<\/?(?:a|abbr|b|big|center|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|hr|i|img|ins|kbd|li|mark|ol|p|picture|pre|q|s|samp|section|small|source|span|strike|strong|sub|summary|sup|svg|table|tbody|td|th|thead|tr|tt|u|ul|var|video|h[1-6])(?:\s[^>]*)?\/?>|(\*\*|__)(?=\S)([\s\S]*?\S)\8(?!(?![\u3040-\u30ff\u3400-\u9fff])[\p{L}\p{N}]|\*)|(\*|_)(?=\S)((?:\*\*[^*]+\*\*|(?!\10)[\s\S])*?\S)\10(?!(?![\u3040-\u30ff\u3400-\u9fff])[\p{L}\p{N}])|~~(?=\S)([\s\S]*?\S)~~|\n/gu;
     let at = 0;
     for (const m of t.matchAll(re)) {
       // (inside a word an underscore is an underscore)
@@ -30,7 +31,7 @@ function spans(src, notes) {
       push(t.slice(at, m.index), st);
       at = m.index + m[0].length;
       if (m[1]) push(m[1], st);
-      else if (m[3] !== undefined) notes.sections && /^\d{1,4}(?:\.\d{1,3})*\.?[a-f]?$/.test(m[3].trim()) ? runs.push({ t: m[3].trim().replace(/^(\d+)\.([a-f])$/, '$1$2'), s: SUP | LNUM, sec: 1 }, { t: '\u2009', s: 0, sec: 1 }) : push(m[3].trim(), st);
+      else if (m[3] !== undefined) notes.sections && /^\d{1,4}(?:\.\d{1,3})*\.?[a-f]?$/.test(m[3].trim()) ? runs.push({ t: m[3].trim().replace(/^(\d+)\.([a-f])$/, '$1$2'), s: SUP | LNUM, sec: 1 }, { t: '\u2009', s: 0, sec: 1 }) : runs.push({ t: m[3].trim(), s: st, code: 1 });
       else if (m[5] !== undefined) notes.has('m' + m[5]) ? runs.push({ n: 'm' + m[5] }) : push(m[0], st);
       else if (m[6] !== undefined) go(m[6], st);
       else if (m[7]) push(m[7].replace(/^mailto:/, ''), st);
@@ -60,10 +61,56 @@ function front(s) {
   return [about, s.slice(m[0].length)];
 }
 
+// (“## March 3, 2024”, “## Step 3”: headings of our own days, no edition's sections)
+const COUNTED = /^#+ \W*(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|jan(?:uary|uar)?|feb(?:ruary|ruar)?|m(?:ar(?:ch)?|ärz)|apr(?:il)?|ma[yi]|june?|juni?|july?|juli|aug(?:ust)?|sept?(?:ember)?|o[ck]t(?:ober)?|nov(?:ember)?|de[cz](?:ember)?|step|day|week|lesson|part|chapter|section|exercise|question|problem|example|tip|rule|item|version|v|episode|scene|act|poem|song|letter|entry|tag|schritt|kapitel|teil|chapitre|capítulo|capitolo)\b|\b(?:1[6-9]|20)\d\d\b/i;
 const ITEM = /^(\s*)([-*+]|\d{1,4}[.)])(\s+)(\S.*)$/;
 const RULE = /^\s{0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/;
 const HEAD = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
-const FENCE = /^\s{0,3}(```+|~~~+)/;
+const FENCE = /^\s*(```+|~~~+)/;
+
+const cellsOf = (html) => [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map((r) => [...r[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((c) => c[1].replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()));
+/** The marks of Obsidian, Pandoc and Hugo, in ordinary ones; the addresses gathered at the end; tables in HTML. */
+function others(s, story) {
+  const toml = s.match(/^\s*\+\+\+\s*\n([\s\S]*?)\n\+\+\+[ \t]*(?:\n|$)/);
+  if (toml) {
+    const get = (k) => (toml[1].match(new RegExp(`^${k}\\s*=\\s*\\[?\\s*["']([^"'\\n]*)["']`, 'im')) || [])[1] || '';
+    story.title ||= get('title');
+    story.author ||= get('authors?');
+    s = s.slice(toml[0].length);
+  }
+  const head = s.match(/^% (.+)\n(?:% ?(.*)\n)?(?:% ?(.*)\n)?/);
+  if (head) {
+    story.title ||= head[1].trim();
+    story.author ||= (head[2] || '').trim();
+    story.year ||= +((head[3] || '').match(/\d{4}/) || [0])[0];
+    s = s.slice(head[0].length);
+  }
+  const code = []; // (what is a piece of a program is left alone)
+  s = s.replace(/^[ \t]*(```+|~~~+)[\s\S]*?^[ \t]*\1[ \t]*$|`[^`\n]+`/gm, (m) => `\ue0f0${code.push(m) - 1}\ue0f1`);
+  s = s
+    .replace(/%%[\s\S]*?%%/g, '')
+    .replace(/!\[\[[^\]\n]*\]\]/g, '')
+    .replace(/\[\[(?:[^\]|\n]*\|)?([^\]|\n]+)\]\]/g, (m, t) => t.replace(/#\^?/, ', '))
+    .replace(/(?<![=\w])==(?=\S)([^=\n]+?)(?<=\S)==(?![=\w])/g, '$1')
+    .replace(/^(\s{0,3}>\s*)\[!\w+\][+-]?[ \t]*(\S.*)?$/gm, (m, a, t) => (t ? `${a}**${t.trim()}**\n${a.trimEnd()}` : a.trimEnd()))
+    .replace(/[ \t]\^[\w-]{3,}[ \t]*$/gm, '')
+    .replace(/^:{3,}.*$/gm, '')
+    .replace(/^(\s{0,3}#{1,6} .*?)[ \t]*\{[^}\n]*\}[ \t]*$/gm, '$1')
+    .replace(/(\!?\[[^\]\n]*\]\([^)\n]*\))\{[^}\n]*\}/g, '$1')
+    .replace(/^\s{0,3}\[(?!\^)[^\]\n]+\]:[ \t]*<?(?:https?:|mailto:|\/|\.|#|www\.)\S*.*$/gim, '')
+    .replace(/<table\b[\s\S]*?<\/table>/gi, (m) => {
+      const rows = cellsOf(m).filter((r) => r.length);
+      const n = Math.max(0, ...rows.map((r) => r.length));
+      const line = (r) => `| ${[...r, ...Array(n - r.length).fill('')].join(' | ')} |`;
+      return n && rows.length ? `\n\n${line(rows[0])}\n|${' --- |'.repeat(n)}\n${rows.slice(1).map(line).join('\n')}\n\n` : m;
+    });
+  // (^[a note in the line])
+  let n = 0;
+  const notes = [];
+  s = s.replace(/\^\[((?:[^[\]]|\[[^\]]*\])+)\]/g, (m, t) => (notes.push(`[^in-line-${++n}]: ${t.replace(/\n/g, ' ')}`), `[^in-line-${n}]`));
+  if (n) s += '\n\n' + notes.join('\n\n') + '\n';
+  return s.replace(/\ue0f0(\d+)\ue0f1/g, (m, k) => code[+k]);
+}
 
 export function readMd(raw, name, story) {
   let [about, s] = front(raw);
@@ -75,6 +122,7 @@ export function readMd(raw, name, story) {
   story.publisher ||= get('publisher');
   for (const k of ['translator', 'editor']) if (about[k]) story.others.push(about[k]);
   s = s.replace(/<!--[\s\S]*?-->/g, '');
+  if (!about.eul_wid) s = others(s, story);
   if (about.eul_wid) s = s.replace(/\[ln_[^\]\n]{0,24}\]/g, ' | ').replace(/\[para\]/g, '').replace(/\[spk_[^\]\n]{0,40}\] ?(?=(\p{Lu}[\p{Lu}\p{M}]*[.·:] )?)/gu, (m, own) => (own ? '' : '— '));
   const t = tongue(s.replace(/https?:\S+/g, ''));
   Object.assign(story, { lang: t.lang, greek: t.greek, han: !!t.han });
@@ -118,7 +166,7 @@ export function readMd(raw, name, story) {
   const marks = (s.match(/^#{2,5} .+$/gm) || []).filter((h) => !/^#+ (?:text|licen[cs]e|provenance|about)\b/i.test(h));
   const work = lead(marks.map((h) => h.replace(/^#+ /, ''))).replace(/\W+$/, '');
   const low = about.eul_wid && marks.some((h) => /^###/.test(h)); // (there “##” is a title in the text)
-  const refs = about.eul_wid ? marks.filter((h) => (!low || /^###/.test(h)) && /\d|^#+ unknown/i.test(h) || (work && h.replace(/^#+ /, '').startsWith(work))) : marks.filter((h) => /^#+ (?:[^\d]{0,24}\d[\d\sa-zA-Z.,()*?-]{0,18}|unknown)$/.test(h) && !/\p{L}{4,}\s+\p{L}{4,}/u.test(h));
+  const refs = about.eul_wid ? marks.filter((h) => (!low || /^###/.test(h)) && /\d|^#+ unknown/i.test(h) || (work && h.replace(/^#+ /, '').startsWith(work))) : marks.filter((h) => /^#+ (?:[^\d]{0,24}\d[\d\sa-zA-Z.,()*?-]{0,18}|unknown)$/.test(h) && !/\p{L}{4,}\s+\p{L}{4,}/u.test(h) && !COUNTED.test(h));
   if ((refs.length > 7 && refs.length > 0.85 * marks.length && (about.eul_wid || (refs.length > 12 && s.length / refs.length < 1300))) || (about.eul_wid && refs.length > 0.8 * marks.filter((h) => !low || /^###/.test(h)).length && refs.length)) {
     const refSet = new Set((about.eul_wid ? marks.filter((h) => !low || /^###/.test(h)) : refs).map((h) => h.trim())); // (“### pro t” too, though nothing in it counts)
     let turn = '';
@@ -167,7 +215,7 @@ export function readMd(raw, name, story) {
   notes.sections = (s.match(/`\d{1,4}(?:\.\d{1,3})*\.?[a-f]?`/g) || []).length > 8;
   const say = (x) => {
     const runs = spans(x, notes);
-    return runs.map((r) => (r.t ? { ...r, t: tidy(r.t.replace(/\n/g, ' '), t.lang) } : r));
+    return runs.map(({ code, ...r }) => (r.t && !code ? { ...r, t: tidy(r.t.replace(/\n/g, ' '), t.lang) } : r));
   };
   for (const [k, v] of notes) story.notes.set(k, v.join('\n').split(/\n\n+/).filter((x) => x.trim()).map((x) => ({ k: 'p', runs: say(x.replace(/\n/g, ' ')) })));
 
@@ -189,6 +237,15 @@ export function readMd(raw, name, story) {
         while (e < ls.length && !ls[e].trim().startsWith(f[1].slice(0, 3))) e++;
         for (const c of ls.slice(i + 1, e)) if (c.trim()) blocks.push({ k: 'p', cls: 'verse', in: Math.min(4, Math.round(c.match(/^ */)[0].length / 2)), runs: [{ t: c.trim(), s: 0 }] });
         i = e + 1;
+        continue;
+      }
+      // (set in by four: a piece of a program)
+      if (/^(?: {4}|\t)\s*\S/.test(l) && !more.cls && (!i || !ls[i - 1].trim()) && blocks[blocks.length - 1]?.cls !== 'item' && !ITEM.test(l)) {
+        while (i < ls.length && (/^(?: {4}|\t)/.test(ls[i]) || (!ls[i].trim() && /^(?: {4}|\t)\s*\S/.test(ls[i + 1] || '')))) {
+          const c = ls[i++].replace(/^(?: {4}|\t)/, '');
+          if (c.trim()) blocks.push({ k: 'p', cls: 'verse', in: Math.min(4, Math.round(c.match(/^ */)[0].length / 2)), runs: [{ t: c.trim(), s: 0 }] });
+        }
+        gap = 0;
         continue;
       }
       const h = l.match(HEAD) || (ls[i + 1] && /^\s{0,3}(?:=+|-+)\s*$/.test(ls[i + 1]) && !ITEM.test(l) && !/^\s*[>|]/.test(l) && [0, ls[i + 1].includes('=') ? '#' : '##', l.trim()]);
@@ -231,7 +288,7 @@ export function readMd(raw, name, story) {
           }
           const text = [m[4]];
           let k = i + 1;
-          while (k < ls.length && ls[k].trim() && !ITEM.test(ls[k]) && !HEAD.test(ls[k])) text.push(ls[k++].trim());
+          while (k < ls.length && ls[k].trim() && !ITEM.test(ls[k]) && !HEAD.test(ls[k]) && !FENCE.test(ls[k])) text.push(ls[k++].trim());
           const box = text[0].match(/^\[([ xX])\]\s+(.*)$/);
           if (box) text[0] = box[2];
           blocks.push({ k: 'p', cls: more.cls || 'item', in: Math.min(3, Math.round(Math.max(0, m[1].length - base) / 2)), runs: [{ t: /\d/.test(m[2]) ? m[2].replace(')', '.') + ' ' : '— ', s: 0 }, ...say(text.join(' '))] });
@@ -241,7 +298,7 @@ export function readMd(raw, name, story) {
       }
       // a paragraph; two spaces at a line's end: the line ends there
       const text = [];
-      while (i < ls.length && ls[i].trim() && !(text.length && (HEAD.test(ls[i]) || FENCE.test(ls[i]) || RULE.test(ls[i]) || /^\s{0,3}>/.test(ls[i]) || ITEM.test(ls[i]) || (ls[i + 1] && /^\s{0,3}=+\s*$/.test(ls[i + 1]))))) text.push(ls[i++]);
+      while (i < ls.length && ls[i].trim() && !(text.length && (HEAD.test(ls[i]) || FENCE.test(ls[i]) || RULE.test(ls[i]) || /^\s{0,3}>/.test(ls[i]) || (ITEM.test(ls[i]) && !/^\s*(?!1[.)])\d+[.)]/.test(ls[i])) || (ls[i + 1] && /^\s{0,3}=+\s*$/.test(ls[i + 1]))))) text.push(ls[i++]);
       const hard = text.map((x) => /(?: {2,}|\\)$/.test(x));
       if (text.length > 1 && hard.slice(0, -1).every(Boolean)) {
         text.forEach((x, n) => blocks.push({ k: 'p', cls: 'verse', in: 0, gap: !n && blocks[blocks.length - 1]?.cls === 'verse', runs: say(x.replace(/\\$/, '').trim()) }));
@@ -270,7 +327,16 @@ function tidied(story, name) {
   const flat = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   // its title over it all
   const h1 = blocks.findIndex((b) => b.k === 'h');
-  if (h1 >= 0 && h1 < 3 && blocks[h1].level === 1 && (!story.title || flat(said(blocks[h1])) === flat(story.title) || blocks.filter((b) => b.k === 'h' && b.level === 1).length === 1)) {
+  // (“# Chapter One … # Chapter Two”: the first of several, with its own text under it, is no title)
+  const tops = blocks.filter((b) => b.k === 'h' && b.level === 1);
+  const under = () => {
+    let n = 0;
+    for (let i = h1 + 1; i < blocks.length && blocks[i].k !== 'h'; i++) n += said(blocks[i]).length;
+    return n;
+  };
+  const chapter = !story.title && tops.length > 1 && (/^\W*(?:chapter|kapitel|chapitre|cap[ií]tulo|capitolo|part|teil|prologue?|prolog|introduction|preface|vorwort|einleitung|[ivxlc]+\b|\d+)\b/i.test(said(blocks[h1] || {})) || (tops.length > 2 && under() > 600));
+  if (chapter) story.title = nice(name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim()) || 'Untitled';
+  if (h1 >= 0 && h1 < 3 && blocks[h1].level === 1 && !chapter && (!story.title || flat(said(blocks[h1])) === flat(story.title) || blocks.filter((b) => b.k === 'h' && b.level === 1).length === 1)) {
     story.title ||= said(blocks[h1]).trim();
     if (flat(said(blocks[h1])) === flat(story.title)) {
       blocks.splice(h1, 1);
@@ -279,6 +345,15 @@ function tidied(story, name) {
         if (!story.subtitle || flat(said(sub)) === flat(story.subtitle)) story.subtitle = said(sub).trim();
         blocks.splice(h1, 1);
       }
+    }
+  }
+  {
+    // (“### by Anna Corrie”, or a line of it, under the title)
+    const b = blocks[Math.max(0, h1)];
+    const m = b && b.runs && said(b).match(/^(?:by|von|par|di|por) (\p{Lu}[\p{L} .'’-]{3,50})$/u);
+    if (m && !chapter && !story.author) {
+      story.author = m[1].trim();
+      blocks.splice(blocks.indexOf(b), 1);
     }
   }
   story.title ||= nice(name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim()) || 'Untitled';

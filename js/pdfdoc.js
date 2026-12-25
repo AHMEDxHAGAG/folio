@@ -25,6 +25,15 @@ export async function openPdf(bytes) {
   return task.promise;
 }
 
+/** The same document, its last page first: how a PDF that is read from right to left lies in Folio (leaves.js). */
+export function turnedDoc(doc) {
+  const back = (n) => doc.numPages + 1 - n;
+  const own = { real: doc, back, getPage: (n) => doc.getPage(back(n)), getPageIndex: async (ref) => doc.numPages - 1 - (await doc.getPageIndex(ref)) };
+  return new Proxy(doc, { get: (d, k) => (k in own ? own[k] : typeof d[k] === 'function' ? d[k].bind(d) : d[k]) });
+}
+/** A book's PDF, the way round it is read. */
+export const openBookPdf = async (bytes, meta) => (meta.turned ? turnedDoc(await openPdf(bytes)) : openPdf(bytes));
+
 export async function readMeta(doc, fileName) {
   let title = '';
   let author = '';
@@ -101,7 +110,7 @@ export async function readOutline(doc) {
           let dest = it.dest;
           if (typeof dest === 'string') dest = await doc.getDestination(dest);
           if (Array.isArray(dest) && dest[0]) {
-            page = typeof dest[0] === 'number' ? dest[0] + 1 : (await doc.getPageIndex(dest[0])) + 1;
+            page = typeof dest[0] === 'number' ? (doc.back ? doc.back(dest[0] + 1) : dest[0] + 1) : (await doc.getPageIndex(dest[0])) + 1;
           }
         } catch {}
         out.push({ title: (it.title || '').trim(), page, depth });

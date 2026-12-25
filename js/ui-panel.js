@@ -382,9 +382,10 @@ export class PanelUI {
          <section><div class="cloths" role="radiogroup" aria-label="Colour">${cloths.map((c) => `<button type="button" role="radio" class="pic cloth" data-cloth="${c}" data-kind="${bindingKind(look)}" style="--c:${c}" aria-checked="${c === look.cloth}" aria-label="${CLOTH_NAMES[c] || 'Its own colour'}" title="${CLOTH_NAMES[c] || 'Its own colour'}"></button>`).join('')}</div></section>
          <section><div class="kinds" role="radiogroup" aria-label="Bound in">${this.kinds(bindingKind(look), look.cloth)}<button type="button" class="btn" data-act="material-all">All books</button></div></section>
          <section><div class="covers" id="d-covers"></div></section>
+         ${meta.text ? '' : `<section><div class="line"><span>Right to left</span><button type="button" class="switch" id="d-rtl" role="switch" aria-checked="${!!meta.turned}" aria-label="The book is read from right to left"></button></div></section>`}
          ${meta.text ? `<section><button type="button" class="more" data-act="type">${ICON.type}<span>Type</span>${ICON.right}</button></section>` : ''}
          <section><h3>Paper</h3><div id="pe-book"></div><button type="button" class="btn" data-act="paper-lib"${meta.paper ? '' : ' hidden'}>Like the others</button></section>
-         <section><p class="quiet">${esc(meta.fileName || '')}<br>${bytes(meta.size)}, ${meta.pages} pages</p>
+         <section><p class="quiet">${esc(meta.fileName || '')}<br>${bytes(meta.size)}, ${meta.turned || meta.pages} pages</p>
            <div class="confirm" style="margin-top:12px"><button type="button" class="btn" data-act="export" aria-label="Export the PDF with its marks" title="Export the PDF with its marks" style="flex:1">${ICON.share}</button><div style="flex:1">${binRow('remove', 'Remove the book', 'Remove it, with its marks')}</div></div></section>
        </div>`,
     );
@@ -456,6 +457,14 @@ export class PanelUI {
     sec.addEventListener('change', () => app.setBookSection(meta, sec.value));
     if (meta.text) q('[data-act="type"]').addEventListener('click', () => this.openType(meta));
     q('[data-act="export"]').addEventListener('click', () => app.exportBook(meta));
+    const rtl = q('#d-rtl');
+    if (rtl) rtl.addEventListener('click', async () => {
+      if (rtl.disabled) return;
+      rtl.disabled = true;
+      rtl.setAttribute('aria-checked', String(rtl.getAttribute('aria-checked') !== 'true'));
+      await app.turnBook(meta.id);
+      rtl.disabled = false;
+    });
     ask(body, 'remove', () => {
       this.closePanel();
       app.removeBook(meta);

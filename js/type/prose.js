@@ -119,6 +119,13 @@ function rolesFor(pieces) {
     if (role === 'h' && !kind && steps < 0.8 * units) role = 'm';
     // (a book of three lines is none: scraps, epigrams)
     if (role === 'h' && size < 900 && units > 1) role = 'p';
+    // (a novel's: each with its name over it)
+    const under = above === 'h' || (k > 0 && pieces.filter((x) => x.path[k - 1] && x.path[k - 1].t).length > 0.6 * pieces.length);
+    if (role === 'p' && kind === 'chapter' && under && titled.length > 0.6 * pieces.length) {
+      const names = new Set(titled.map((x) => x.path[k].t));
+      const called = [...names].filter((t) => /^\W*(?:chap(?:ter|\.)|kapitel|capitel|chapitre|cap[ií]t|book|part|scene|act|letter|brief|lettre)\b|^\W*\p{L}+ (?:kapitel|capitel|buch|brief)\b/iu.test(t)).length;
+      if (size > (called > 0.7 * names.size ? 500 : 900) && (called > 0.7 * names.size || [...names].reduce((n, t) => n + t.length, 0) / names.size < 60)) role = above = 'h';
+    }
     if (role === 'h' && above !== 'h') role = 'p';
     if (role === 'p' && size > 14000 && above === 'h') role = 'h';
     if (role !== '0') above = role;

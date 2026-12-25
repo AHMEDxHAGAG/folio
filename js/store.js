@@ -128,6 +128,20 @@ export async function resetBook(book, fileBlob, made, marks = null, coverBlob = 
   });
 }
 
+/** The same PDF, read from its other end: its places, and its marks for the pages as they are called now. */
+export async function turnBook(book, marks) {
+  drop(book.id);
+  dropText(book.id);
+  const keys = await tx(['marks'], 'readonly', (t) => reqP(t.objectStore('marks').index('bookId').getAllKeys(IDBKeyRange.only(book.id))));
+  return tx(['books', 'marks'], 'readwrite', (t) => {
+    t.objectStore('books').put(book);
+    const m = t.objectStore('marks');
+    for (const k of keys) m.delete(k);
+    for (const [page, strokes] of marks) if (strokes.length) m.put({ key: `${book.id}|${page}`, bookId: book.id, page, strokes });
+    commit(t);
+  });
+}
+
 export function getCover(id) {
   return tx(['covers'], 'readonly', (t) => reqP(t.objectStore('covers').get(id))).then((r) => r && r.blob);
 }

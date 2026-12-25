@@ -6,7 +6,7 @@ import { LV, NR } from './airleaf.js';
 import { clamp } from './anim.js';
 import { NARC, STATIONS } from './block.js';
 import { TOOL_KIND, inkSettings, makeStroke } from './ink.js';
-import { firstInside } from './leaves.js';
+import { firstInside, realPage } from './leaves.js';
 import { pdfNames, plain, printedNumbers, BookText, Numbers, boxes, letterAt, wordAt } from './text.js';
 import * as store from './store.js';
 
@@ -117,9 +117,11 @@ export class Words {
   /** What the pages are called: the PDF may say it, or the numbers printed on them do. */
   async readNumbers() {
     const { visit, meta, text } = this;
-    const labels = await pdfNames(this.doc);
+    const labels = await pdfNames(this.doc.real || this.doc);
     if (this.visit !== visit) return;
-    const runs = labels ? null : printedNumbers(text.pages);
+    // (in the order the PDF has them)
+    const all = meta.turned ? Array.from({ length: meta.turned }, (_, i) => text.pages[realPage(meta, i + 1) - 1] || '') : text.pages;
+    const runs = labels ? null : printedNumbers(all);
     meta.nums = { v: NUMS, ...(labels ? { labels } : runs && runs.length ? { runs } : {}) };
     store.putBook(meta).catch(() => {});
     this.syncFlags();

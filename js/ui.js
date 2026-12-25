@@ -12,6 +12,7 @@ import { InkUI } from './ui-ink.js';
 import { PanelUI } from './ui-panel.js';
 import { BookUI } from './ui-book.js';
 import { TypeUI } from './ui-type.js';
+import { CatalogueUI } from './ui-catalogue.js';
 
 // what opens from a button, and that button
 const POPS = { 'add-menu': 'add-btn', 'arrange-pop': 'sort-btn', 'light-pop': 'light-btn', goto: 'rb-pages', 'ink-pop': null };
@@ -363,11 +364,12 @@ export class UI {
   }
 
   nudge(which) {
-    this.toast(which === 'end' ? 'The end' : 'Front cover', 1400);
+    const { meta } = this.app.reader;
+    this.toast((which === 'end') !== !!(meta && meta.rtl) ? 'The end' : 'Front cover', 1400);
   }
 }
 
-for (const part of [ShelfUI, RoomUI, InkUI, PanelUI, BookUI, TypeUI]) {
+for (const part of [ShelfUI, RoomUI, InkUI, PanelUI, BookUI, TypeUI, CatalogueUI]) {
   const props = Object.getOwnPropertyDescriptors(part.prototype);
   delete props.constructor;
   Object.defineProperties(UI.prototype, props);

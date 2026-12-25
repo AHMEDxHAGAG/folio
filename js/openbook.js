@@ -400,6 +400,14 @@ export class OpenBook {
     this.field.bake(this.rig);
   }
 
+  /** … of one whose leaves lie still while it opens (its cover swings to the right: reader.twist): as if it lay open already. */
+  lightStill(hL, hR) {
+    this.still ||= new BlockShape(this.d);
+    this.still.d = this.d;
+    if (this.still.solve(hL, hR, 1) || this.stillRig !== this.rig) this.lightPages(this.still);
+    this.stillRig = this.rig;
+  }
+
   /** The light and shadow of the leaves in the air (`sheets`, from the right-hand side to the left). */
   fly(renderer, sheets) {
     lightUniforms.shadeLevel.value = this.level;

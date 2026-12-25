@@ -127,7 +127,7 @@ export class Shelf {
         let e = this.all.get(meta.id);
         // a new page count, shape or paper thickness (or edges going gilt) means a new model
         const pr = this.app.paperFor(meta);
-        if (e && (e.d.pages !== meta.pages || e.d.from !== fromOf(meta) || e.d.aspect !== bookDims(meta.pages, meta.aspect).aspect || Math.abs(e.d.calRel - pr.calRel) > 1e-6 || e.paperEdge !== pr.edge)) {
+        if (e && (e.d.pages !== meta.pages || e.rtl !== !!meta.rtl || e.d.from !== fromOf(meta) || e.d.aspect !== bookDims(meta.pages, meta.aspect).aspect || Math.abs(e.d.calRel - pr.calRel) > 1e-6 || e.paperEdge !== pr.edge)) {
           this.disposeEntry(e);
           e = null;
         }
@@ -206,7 +206,7 @@ export class Shelf {
     const slot = new THREE.Group();
     slot.scale.setScalar(S);
     this.group.add(slot);
-    return { meta, d, look: meta.look, tex: null, mats: null, model: null, slot, yaw: Math.PI / 2, yawV: { v: 0 }, coverState: 'none', x: 0, z: SHELF_Z, row: 0, off: null, marks: null, paperEdge: pr.edge };
+    return { meta, d, rtl: !!meta.rtl, look: meta.look, tex: null, mats: null, model: null, slot, yaw: Math.PI / 2, yawV: { v: 0 }, coverState: 'none', x: 0, z: SHELF_Z, row: 0, off: null, marks: null, paperEdge: pr.edge };
   }
 
   /** Build a title's book: its spine art, materials and model (the cover shows plain binding until its art exists). */
@@ -216,7 +216,7 @@ export class Shelf {
     const pr = app.paperFor(e.meta);
     e.tex = { spine: spineArt(e.meta, e.look, e.d.arc, e.d.Hc, e.d.T + 0.35, app.maxAniso) };
     e.mats = makeBookMaterials(e.look, e.tex, app.shared, e.d, pr);
-    e.model = new BookModel(e.d, e.mats);
+    e.model = new BookModel(e.d, e.meta.rtl ? { ...e.mats, cover: e.mats.back, back: e.mats.cover } : e.mats);
     e.model.group.position.copy(e.d.center).multiplyScalar(-1);
     e.slot.add(e.model.group);
     for (const m of e.model.pickables()) m.userData.entry = e;
@@ -936,7 +936,7 @@ export class Shelf {
         moving = true;
       }
       e.slot.position.set(px, y, pz);
-      e.slot.rotation.y = e.yaw;
+      e.slot.rotation.y = e.meta.rtl ? Math.PI - e.yaw : e.yaw; // (read from the right: its front is where others have their back)
       e.slot.visible = visible && e !== this.hiddenEntry;
     }
     // section labels sit on the plank's edge under their sections
@@ -1030,7 +1030,7 @@ export class Shelf {
     const v = new THREE.Vector3();
     for (const sx of [d.jb, d.jb + d.Wc])
       for (const sy of [-d.Hc / 2, d.Hc / 2]) {
-        v.set(sx, sy, d.tp + d.bt);
+        v.set(sx, sy, e.meta.rtl ? -d.bt : d.tp + d.bt);
         e.model.group.localToWorld(v);
         v.project(this.app.camera);
         pts.push(v.clone());

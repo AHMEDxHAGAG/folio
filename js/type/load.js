@@ -70,8 +70,15 @@ export async function prepare(look, story, { bin, text }) {
   const own = (await Promise.all((f.spare || []).map(maybe))).filter(Boolean);
   const lost = [...signs].filter((c) => c > 0x20 && !has(c) && !own.some((x) => x.has(c)) && !/[\p{M}\p{Cf}\p{Z}]/u.test(String.fromCodePoint(c)));
   const spare = lost.length || holes.size ? [...own, await maybe('noto-r')].filter(Boolean) : own;
-  if (lost.some((c) => c >= 0x590 && c < 0x600) || lost.some((c) => c >= 0xfb1d && c < 0xfb50)) spare.push(...[await maybe('hebrew-r')].filter(Boolean));
-  if (lost.some((c) => c >= 0x600 && c < 0x700)) spare.push(...[await maybe('arabic-r')].filter(Boolean));
+  // (scripts and signs no book face has: each with its own)
+  const away = lost.filter((c) => !spare.some((x) => x.has(c)));
+  for (const [n, a, z] of [['armenian-r', 0x530, 0x590], ['georgian-r', 0x10a0, 0x1100], ['hangul-r', 0x1100, 0x1200], ['hangul-r', 0x3130, 0x3190], ['hangul-r', 0xac00, 0xd7b0]]) {
+    if (!spare.some((x) => x.name === n) && away.some((c) => c >= a && c < z)) spare.push(...[await maybe(n)].filter(Boolean));
+  }
+  if (away.some((c) => c >= 0xac00 && c < 0xd7b0) && away.some((c) => c >= 0xac00 && c < 0xd7b0 && !spare.some((x) => x.has(c)))) spare.push(...[await maybe('hangul2-r')].filter(Boolean));
+  if (away.some((c) => c < 0x530 || (c >= 0x1d00 && c < 0x3000) || c >= 0x10000)) spare.push(...[await maybe('signs-r')].filter(Boolean));
+  if (lost.some((c) => c >= 0x590 && c < 0x600) || lost.some((c) => c >= 0xfb1d && c < 0xfb50)) spare.push(...[await maybe('hebrew-r'), await maybe('hebrew-b')].filter(Boolean));
+  if (lost.some((c) => c >= 0x600 && c < 0x700)) spare.push(...[await maybe('arabic-r'), await maybe('arabic-b')].filter(Boolean));
   const pats = new Map();
   if (look.hyphens !== false) {
     const langs = new Set([story.lang, story.greek || greek ? 'grc' : null].filter(Boolean));

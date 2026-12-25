@@ -160,7 +160,7 @@ export const STYLES = {
 };
 
 const greek = (s) => (s.greek || 0) > 0.5;
-const latin = (s) => !greek(s) && !s.han;
+const latin = (s) => !greek(s) && !s.han && !/^(?:he|yi|ar|fa|ur|ko|ja)\b/.test(s.lang || '');
 const german = (s) => /^de/.test(s.lang || '') && !s.han;
 const chinese = (s) => !!s.han;
 const RED = [0.6, 0.13, 0.08];

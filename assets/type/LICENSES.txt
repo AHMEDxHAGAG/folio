@@ -17,8 +17,11 @@ Under the SIL Open Font License 1.1 (below):
   fell-*            from IM Fell English. Copyright (c) 2010, Igino Marini (mail@iginomarini.com)
   modern-*          from Old Standard. Copyright 2011 The Old Standard Project Authors (amkryukov@gmail.com)
   noto-*            from Noto Serif. Copyright 2015 Google LLC
-  hebrew-r          from Noto Serif Hebrew. Copyright 2016 Google Inc.
-  arabic-r          from Noto Naskh Arabic. Copyright 2019-2020 Google LLC
+  hebrew-*          from Noto Serif Hebrew. Copyright 2016 Google Inc.
+  arabic-*          from Noto Naskh Arabic. Copyright 2019-2020 Google LLC
+  armenian-r, georgian-r
+                    from Noto Serif Armenian and Noto Serif Georgian. Copyright 2016-2017 Google Inc.
+  hangul-*          from Noto Serif CJK KR. (c) 2017-2023 Adobe (http://www.adobe.com/)
   song-*            from Noto Serif CJK SC. (c) 2017-2023 Adobe (http://www.adobe.com/)
   didot-*, porson-r, polyglot-r
                     from GFS Didot, GFS Porson and GFS Polyglot. Copyright (c) Greek Font Society (www.greekfontsociety.org)
@@ -29,6 +32,9 @@ Under the SIL Open Font License 1.1 (below):
 Under the GUST Font License (below):
   termes-*, heros-b from TeX Gyre Termes and TeX Gyre Heros, by B. Jackowski and J.M. Nowacki on behalf of TeX users groups;
                     changed as said above in December 2026
+
+Under the Bitstream Vera licence (at the end):
+  signs-r           from DejaVu Sans; cut down, renamed
 
 Under the Arphic Public License (below):
   kai-*             from AR PL UKai CN. Copyright (C) 1994-1999 Arphic Technology Co., Ltd.; divided into packs, brought to
@@ -224,3 +230,53 @@ Legal Terms
 
 8. DAMAGES WAIVER
    UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING, IN NO EVENT WILL ANY COPYRIGHTT HOLDERS, OR OTHER PARTIES WHO MAY COPY, MODIFY OR REDISTRIBUTE THE FONT AS PERMITTED ABOVE, BE LIABLE TO YOU FOR ANY DIRECT, INDIRECT, CONSEQUENTIAL, INCIDENTAL, SPECIAL OR EXEMPLARY DAMAGES ARISING OUT OF THE USE OR INABILITY TO USE THE FONT (INCLUDING BUT NOT LIMITED TO PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA OR PROFITS; OR BUSINESS INTERRUPTION), EVEN IF SUCH HOLDERS OR OTHER PARTIES HAVE BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+
+-----------------------------------------------------------
+BITSTREAM VERA / DEJAVU FONTS
+-----------------------------------------------------------
+
+Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved.
+Bitstream Vera is a trademark of Bitstream, Inc.
+DejaVu changes are in public domain.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the fonts accompanying this license ("Fonts") and associated
+documentation files (the "Font Software"), to reproduce and distribute the
+Font Software, including without limitation the rights to use, copy, merge,
+publish, distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright and trademark notices and this permission notice shall
+be included in all copies of one or more of the Font Software typefaces.
+
+The Font Software may be modified, altered, or added to, and in particular
+the designs of glyphs or characters in the Fonts may be modified and
+additional glyphs or characters may be added to the Fonts, only if the fonts
+are renamed to names not containing either the words "Bitstream" or the word
+"Vera".
+
+This License becomes null and void to the extent applicable to Fonts or Font
+Software that has been modified and is distributed under the "Bitstream
+Vera" names.
+
+The Font Software may be sold as part of a larger software package but no
+copy of one or more of the Font Software typefaces may be sold by itself.
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
+FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING
+ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE
+FONT SOFTWARE.
+
+Except as contained in this notice, the names of Gnome, the Gnome
+Foundation, and Bitstream Inc., shall not be used in advertising or
+otherwise to promote the sale, use or other dealings in this Font Software
+without prior written authorization from the Gnome Foundation or Bitstream
+Inc., respectively. For further information, contact: fonts at gnome dot
+org.

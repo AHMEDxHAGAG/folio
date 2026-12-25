@@ -12,7 +12,7 @@ import { nice } from './txt.js';
 import { longS, typed, unquoted, greekNumber, calmed, letterNumber, lowQuotes } from './letters.js';
 import { breakLines, fill, FORCED, NEVER } from './lines.js';
 import { Pdf } from './pdf.js';
-import { RTL } from './rtl.js';
+import { RTL, goesRight, leftward } from './rtl.js';
 import { bar, ornament, rule } from './ornaments.js';
 
 const MM = 72 / 25.4;
@@ -51,6 +51,11 @@ export class Book {
     this.type = type;
     this.hyphens = hyphens;
     this.tongue = (story.lang || 'en').split('-')[0];
+    // read from the right: the whole book is set as if it were not, and printed the other way round (pdf.js, `turnRound`)
+    this.fromRight = /^(?:he|ar|fa|ur|yi)$/.test(this.tongue);
+    type.fromRight = this.fromRight;
+    // (its letters have no capitals, and hang together: nothing to make large, or small, at a chapter's beginning)
+    if (this.fromRight) this.look = look = { ...look, initial: 0, leadCaps: false };
     const S = (this.S = look.size);
     this.L = S * look.lead;
     this.W = look.page[0] * MM;
@@ -406,7 +411,10 @@ export class Book {
     if (b.k === 'p' && b.runs) {
       const t = plainOf(b.runs);
       // (a paragraph of Hebrew or Arabic ends its lines at the left)
-      if (RTL.test(t) && (t.match(/[\u0590-\u08ff]/g) || []).length > 0.6 * (t.match(/\p{L}/gu) || []).length) Object.assign(m, { end: true, justify: false, hyph: false, first: 0 });
+      if (this.fromRight) {
+        // (one in Latin letters, in a book read from the right, ends its lines where those do)
+        if (goesRight(t)) Object.assign(m, { end: true, justify: false, first: 0 });
+      } else if (RTL.test(t) && (t.match(/[\u0590-\u08ff]/g) || []).length > 0.6 * (t.match(/\p{L}/gu) || []).length) Object.assign(m, { end: true, justify: false, hyph: false, first: 0 });
     }
     if (b.align === 'center') {
       m.center = true;
@@ -1073,10 +1081,11 @@ export class Book {
           to = items[q].to;
         }
         const broken = q + 1 === b && stop.h;
-        const sh = type.shape(it.t.slice(it.from, to) + (broken && !look.noHyphen ? '-' : ''), it.style);
+        const says = it.t.slice(it.from, to) + (broken && !look.noHyphen ? '-' : '');
+        const sh = type.shape(says, it.style);
         const far = RTL.test(it.t);
         rtl ||= far;
-        parts.push({ rtl: far, bare: !/\p{L}/u.test(it.t), sh, w: sh.w, u: look.under && it.style & (I | B), cap: look.touch && !it.from && /^\p{Lu}/u.test(it.t) });
+        parts.push({ says, style: it.style, rtl: far, bare: !/\p{L}/u.test(it.t), sh, w: sh.w, u: look.under && it.style & (I | B), cap: look.touch && !it.from && /^\p{Lu}/u.test(it.t) });
         T += sh.w;
         if (broken) break;
       }
@@ -1088,7 +1097,12 @@ export class Book {
       Z -= p.z;
     }
     // (words read from the right stand from right to left, also several of them in a line)
-    if (rtl) {
+    if (this.fromRight) {
+      parts.forEach((p, q) => (p.o = q));
+      const shaped = (p, way) => ((p.sh = type.shape(p.says, p.style, 0, way)), (p.w = p.sh.w), p);
+      leftward(parts, (p) => p.says || '', shaped, (p, n) => [shaped({ ...p, says: p.says.slice(0, n) }), shaped({ ...p, says: p.says.slice(n), o: p.o + 0.5 })]);
+    }
+    else if (rtl) {
       for (let q = 0; q < parts.length; q++) {
         if (!parts[q].rtl) continue;
         let e = q;
@@ -1132,9 +1146,10 @@ export class Book {
     const x0 = X;
     // sorts of one face run on, spaces and all
     let run = null;
+    const later = []; // (a line from the right: its words, written down in the order they are read in)
     let seen = 0;
     const flush = () => {
-      if (run) pdf.run(run.face, run.size, 0, y - run.rise + rise + tilt * (run.x[0] - x0), run.g, run.x, run.t, scale);
+      if (run) pdf.run(run.face, run.size, 0, y - run.rise + rise + tilt * (run.x[0] - x0), run.g, run.x, run.t, scale, false, run.up);
       run = null;
     };
     for (const p of parts) {
@@ -1142,7 +1157,11 @@ export class Book {
         const w = (p.sp + (diff >= 0 ? p.y : p.z) * k) * size;
         // (a space that takes no room is said along with the letter before it)
         if (run && p.gap) run.t[run.t.length - 1] = (run.t[run.t.length - 1] || '\u2060') + ' ';
-        else if (run && p.sp > 0.16) {
+        else if (this.fromRight && p.sp > 0.16) {
+          const at = X;
+          const f = type.r;
+          later.push([p.o, () => ((pdf.box = [at, at + w]), pdf.run(f, size, at, y, [f.map.get(32)], [0], [' '], scale))]);
+        } else if (run && p.sp > 0.16) {
           const g = run.face.map.get(32);
           if (g !== undefined) {
             run.g.push(g);
@@ -1172,6 +1191,13 @@ export class Book {
         if (u && u.open) u[1] = X + p.w * size;
         else under.push(Object.assign([X, X + p.w * size], { open: 1 }));
       } else if (under.length) under[under.length - 1].open = 0;
+      if (this.fromRight) {
+        const at = X;
+        const wide = p.sh.w * size * scale;
+        for (const r of p.sh.runs) later.push([p.o, () => ((pdf.box = [at, at + wide]), pdf.run(r.face, r.size * size, at, y - r.rise * size, r.g, r.x.map((v) => v * size * scale), r.t, scale, false, r.up))]);
+        X += (p.w - (p.dx || 0)) * size * scale;
+        continue;
+      }
       for (const r of p.sh.runs) {
         const sz = r.size * size;
         const rise = r.rise * size;
@@ -1184,12 +1210,15 @@ export class Book {
           run.g.push(other ? other[Math.floor((this.chance() + 1) * 0.49999 * other.length)] : r.g[q]);
           run.x.push(each * size * seen++ + X + r.x[q] * size * scale);
           run.t.push(r.t[q]);
+          if (r.up && r.up[q]) (run.up ||= [])[run.g.length - 1] = r.up[q];
         }
       }
       X += (p.w - (p.dx || 0)) * size * scale + each * size * seen;
       seen = 0;
     }
     flush();
+    later.sort((p, q) => p[0] - q[0]).forEach(([, print]) => print());
+    pdf.box = null;
     if (under.length) {
       pdf.textEnd();
       const d = y + (look.hand ? 0.3 : 0.19) * size;
@@ -1219,6 +1248,24 @@ export class Book {
     if (!l) return [x, x]; // (nothing to say: a name that is only blanks)
     let X = at === 'c' ? x - (l.w * l.size) / 2 : at === 'r' ? x - l.w * l.size : x;
     const x0 = X;
+    if (this.fromRight) {
+      const parts = l.words.flatMap((w) => [{ w, says: w.note ? '' : w.t, sh: w.note ? this.type.shape(this.numeral(note ? note(w.note) : 1), SUP | LNUM) : this.type.shape(w.t, w.s, l.track) }, { gap: w.sp ? l.gap : l.track }]);
+      parts.pop();
+      parts.forEach((p, q) => (p.o = q));
+      const shaped = (p, way) => ((p.sh = this.type.shape(p.says, p.w.s, l.track, way)), p);
+      leftward(parts, (p) => p.says || '', shaped, (p, n) => [shaped({ ...p, says: p.says.slice(0, n) }), shaped({ ...p, says: p.says.slice(n), o: p.o + 0.5 })]);
+      for (const p of parts) {
+        p.x = X;
+        X += (p.sh ? p.sh.w : p.gap) * l.size;
+      }
+      for (const p of parts.sort((a, b) => a.o - b.o)) {
+        if (!p.sh) continue;
+        pdf.box = [p.x, p.x + p.sh.w * l.size];
+        for (const r of p.sh.runs) pdf.run(r.face, r.size * l.size, p.x, y - r.rise * l.size, r.g, r.x.map((v) => v * l.size), r.t, 1, false, r.up);
+      }
+      pdf.box = null;
+      return [x0, X];
+    }
     for (const w of l.words) {
       const sh = w.note ? this.type.shape(this.numeral(note ? note(w.note) : 1), SUP | LNUM) : this.type.shape(w.t, w.s, l.track);
       for (const r of sh.runs) pdf.run(r.face, r.size * l.size, X, y - r.rise * l.size, r.face.alt.size ? r.g.map((g) => (r.face.alt.has(g) ? r.face.alt.get(g)[Math.floor((this.chance() + 1) * 0.49999 * r.face.alt.get(g).length)] : g)) : r.g, r.x.map((v) => v * l.size), r.t);
@@ -1434,6 +1481,7 @@ export class Book {
   make({ only = 0, step = null } = {}) {
     const { story, look } = this;
     const pdf = new Pdf({ w: this.W, h: this.H, title: story.title, author: story.author, lang: story.lang });
+    pdf.mirror = this.fromRight;
     this.notes = new Map();
     const blocks = story.blocks;
     // chapters: from one heading that opens a page to the next
@@ -1567,7 +1615,21 @@ export class Book {
     };
     spots.forEach((q, n) => (spots[n] = q.filter((w) => !blocks[w[0]] || !blocks[w[0]].extra || (blocks[w[0]].noteOf && this.noteNumber(...blocks[w[0]].noteOf))).map((w) => (blocks[w[0]] && blocks[w[0]].noteOf ? noted(w) : [src(w[0]), ...w.slice(1)]))));
     for (const c of contents) c.i = src(c.i);
-    return { pdf, places, spots, contents, front, pages: pdf.pages.length };
+    if (this.fromRight) this.turnRound(pdf, places, spots, contents, front);
+    return { pdf, places, spots, contents, front, pages: pdf.pages.length, rtl: this.fromRight };
+  }
+
+  /** A book read from the right: its pages, printed mirrored (Pdf.mirror), in the order they lie in from the left, the first
+   *  one last (as columns.js has them, and the app). */
+  turnRound(pdf, places, spots, contents, front) {
+    const N = pdf.pages.length;
+    pdf.pages.reverse();
+    places.reverse();
+    spots.reverse();
+    for (const q of spots) for (const w of q) [w[2], w[3]] = [this.W - w[3], this.W - w[2]];
+    for (const o of pdf.outline) o.page = N - 1 - o.page;
+    for (const c of contents) c.page = N - 1 - (c.page + front);
+    pdf.labels = pdf.pages.map((_, k) => (N - k <= front ? { from: k, style: 'r', start: N - k } : { from: k, style: 'D', start: N - k - front }));
   }
 
   /** A chapter's heading, at the head of its first page: { lines (of the grid), parts }. */
@@ -1713,6 +1775,7 @@ export class Book {
 
   colophon() {
     const { story, look } = this;
+    if (this.fromRight) return ''; // (its letters are not those the style is named for)
     const names = { en: 'Set in', de: 'Gesetzt aus der', fr: 'Composé en', it: 'Composto in', es: 'Compuesto en' };
     const a = names[this.tongue] || names.en;
     if (typeof look.typeName === 'object') return look.typeName[this.tongue] || look.typeName.en;
@@ -1722,7 +1785,7 @@ export class Book {
   contentsPages(pdf, list) {
     const { look, S, L } = this;
     const M = this.F;
-    const words = { de: 'Inhalt', en: 'Contents', fr: 'Table des matières', it: 'Indice', es: 'Índice', la: 'Index capitum', grc: 'Περιεχόμενα', el: 'Περιεχόμενα', zh: '目錄' };
+    const words = { de: 'Inhalt', en: 'Contents', fr: 'Table des matières', it: 'Indice', es: 'Índice', la: 'Index capitum', grc: 'Περιεχόμενα', el: 'Περιεχόμενα', zh: '目錄', he: 'תוכן העניינים', ar: 'المحتويات', fa: 'فهرست', ur: 'فہرست', yi: 'אינהאַלט' };
     const word = words[this.tongue] || 'Contents';
     const o = look.opening;
     const flat = Math.min(...list.map((c) => c.depth));

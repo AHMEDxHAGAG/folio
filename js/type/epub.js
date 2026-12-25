@@ -5,7 +5,7 @@
 
 import { I, B, SC, SUP, SUB, WIDE } from './faces.js';
 import { unzip, parse, parseCss, Styles, one, all, walk, textOf } from './markup.js';
-import { free, open, quoted, tongue, declared, NAMES } from './txt.js';
+import { free, isChapter, open, quoted, tongue, declared, NAMES } from './txt.js';
 import { asPlay, asStage, namesIn } from './plays.js';
 import { counted } from './prose.js';
 import { fromLibrary, libraryOf } from './tei.js';
@@ -17,6 +17,7 @@ const NOTE = /^[\s[({]*(\d{1,4}|[*†‡§¶]{1,3}|[a-z]|[ivxlc]{1,6})[\s\])}.:]
 const BREAK = /^\s*(?:(?:[*•·—–=~#_⁂❦❧☙✻✽◆◇-]\s*){1,99})\s*$/;
 
 const dir = (p) => p.replace(/[^/]*$/, '');
+const roman = (n) => [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']].reduce((t, [v, s]) => { while (n >= v) (t += s), (n -= v); return t; }, '');
 function join(base, href) {
   const [path, id = ''] = href.split('#');
   if (!path) return [base, decode(id)];
@@ -397,7 +398,10 @@ function isCover(d, meta, docs) {
     const words = text.split(/[^\p{L}\p{N}]+/u).map(flat).filter(Boolean);
     if (words.length && words.every((w) => own.includes(w))) return true;
   }
-  return text.length < 260 && meta.title.length > 2 && flat(text).includes(flat(meta.title)) && !all(d.body, 'p').some((p) => textOf(p).length > 160);
+  // (its name stands on it as a line of its own: a motto, a short prologue may only say the same word)
+  const own = flat(meta.title);
+  const alone = () => ['h1', 'h2', 'h3', 'h4', 'p', 'div', 'span', 'td', 'li'].some((k) => all(d.body, k).some((x) => ((t) => t === own || (t.startsWith(own) && t.length < own.length + 24))(flat(textOf(x)))));
+  return text.length < 260 && meta.title.length > 2 && flat(text).includes(own) && !all(d.body, 'p').some((p) => textOf(p).length > 160) && alone();
 }
 
 /**
@@ -590,7 +594,7 @@ class Cutter {
     let left = 14;
     for (const r of b.runs) {
       // its number, and the arrow back
-      const m = r.t && left > 0 && r.t.match(/^[\s[({]*(?:\d{1,4}|[*†‡§¶]{1,3}|[a-z](?=[\])}.]))?[\s\])}.:,|^↑↩-]*/i);
+      const m = r.t && left > 0 && r.t.match(/^[\s[({←↑]*(?:\d{1,4}|[*†‡§¶]{1,3}|[a-z](?=[\])}.]))?[\s\])}.:,|^↑↩←¶-]*/i);
       if (m) r.t = r.t.slice(m[0].length);
       if (r.t && r.t.trim()) break;
       left -= 3;
@@ -665,17 +669,22 @@ class Cutter {
         return this.kids(n, c);
       case 'ul':
       case 'ol': {
-        let i = parseInt(n.a.start, 10) || 1;
+        const items = n.kids.filter((li) => li.tag === 'li').length;
+        const down = n.a.reversed !== undefined;
+        let i = parseInt(n.a.start, 10) || (down ? items : 1);
+        const kind = n.a.type || { 'lower-alpha': 'a', 'lower-latin': 'a', 'upper-alpha': 'A', 'upper-latin': 'A', 'lower-roman': 'i', 'upper-roman': 'I' }[css['list-style-type'] || ''] || '1';
+        const count = (v) => (/a/i.test(kind) && v > 0 && v < 27 ? String.fromCharCode((kind === 'a' ? 96 : 64) + v) : /i/i.test(kind) && v > 0 && v < 4000 ? ((t) => (kind === 'i' ? t.toLowerCase() : t))(roman(v)) : String(v));
         const bare = /none/.test(css['list-style-type'] || '') || /\b(?:none|plain|nobullet)/i.test(cls);
         for (const li of n.kids) {
           if (li.t !== undefined && li.t.trim()) this.para({ tag: 'p', a: {}, kids: [li], up: n, d: n.d, css: {} }, c);
           if (li.tag !== 'li') continue;
           const from = this.story.blocks.length;
+          if (li.a.value) i = parseInt(li.a.value, 10) || i;
           if (this.taken.nodes.has(li)) continue;
           this.block({ ...li, tag: 'div' }, { ...c, cls: c.cls || 'item', in: (c.in || 0) + (c0.list ? 1 : 0), list: 1 });
           const b = this.story.blocks[from];
-          if (b && b.k === 'p' && !bare) b.runs.unshift({ t: n.tag === 'ol' ? `${i}. ` : '— ', s: 0 });
-          i++;
+          if (b && b.k === 'p' && !bare) b.runs.unshift({ t: n.tag === 'ol' ? `${count(i)}. ` : '— ', s: 0 });
+          i += down ? -1 : 1;
         }
         return;
       }
@@ -888,6 +897,7 @@ class Cutter {
     if (c.cls) b.cls = c.cls;
     if (c.in) b.in = c.in;
     if (c.align) b.align = c.align;
+    if (n.a && /\b(?:chapter|chap|heading|title)[\w-]*\b|(?:chapter|heading)[-_]?(?:title|name|head|num)/i.test(n.a.class || '')) b.named = 1;
     this.push(b);
   }
 
@@ -965,6 +975,13 @@ class Cutter {
 /** Headings ranked, empty chapters gone, what nobody needs twice left out. */
 function tidyUp(story) {
   let { blocks } = story;
+  if (!blocks.some((b) => b.k === 'h')) {
+    // (nobody marked a heading: a line by itself that says “Chapter 1”, or is named one, is)
+    const words = (b) => (b.runs || []).map((r) => r.t || ' ').join('').replace(/\s+/g, ' ').trim();
+    const like = blocks.filter((b) => b.k === 'p' && b.runs && words(b).length < 70 && (isChapter(words(b)) || b.named || (/^(?:\d{1,3}|[IVXLC]+)\.?$/.test(words(b)) && (b.align === 'center' || b.runs.every((r) => !r.t || r.s & B)))));
+    if (like.length > 1 && like.length < 0.3 * blocks.length) for (const b of like) Object.assign(b, { k: 'h', lvl: 0, tag: 1, depth: 0, toc: false, title: '', open: true, join: false, cls: undefined, align: undefined, runs: b.runs.filter((r) => r.t !== undefined).map((r) => ({ ...r, s: r.s & I })) });
+  }
+  for (const b of blocks) delete b.named;
   dropEmptyHeads(story);
   blocks = story.blocks;
   while (blocks.length && /^(hr)$/.test(blocks[blocks.length - 1].k)) blocks.pop();

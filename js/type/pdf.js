@@ -111,6 +111,10 @@ export class Pdf {
     this.images = new Map();
     this.outline = [];
     this.labels = []; // [{ from (page index), style: 'r'|'D', start }]
+    // a book read from the right is set as any other, and everything printed on the other side: what stands at the left
+    // goes to the right. Only a word keeps its own way within the room it takes (`box`: from where to where that is).
+    this.mirror = false;
+    this.box = null;
   }
 
   page() {
@@ -148,10 +152,15 @@ export class Pdf {
   /**
    * One run of sorts of one face and size, from (x, base) (points, down from the head of the page). g: the sorts, xs:
    * where each stands (points from x), t: what each says. scale: the type a hair wider or narrower. down: the line runs
-   * down the page, its letters lying on their backs (xs from base then).
+   * down the page, its letters lying on their backs (xs from base then). up: vowel signs in it, how far above the line (em).
    */
-  run(face, size, x, base, g, xs, t, scale = 1, down = false) {
+  run(face, size, x, base, g, xs, t, scale = 1, down = false, up = null) {
     if (!g.length) return;
+    if (this.mirror && !down) {
+      const n = g.length - 1;
+      const [a, b] = this.box || [x + xs[0], x + xs[n] + ((face.adv[g[n]] || 0) / face.upem) * size * scale];
+      x += this.w - a - b;
+    }
     const e = this.face(face);
     const { ops, st } = this.at;
     const font = `/${e.id} ${n2(size)} Tf`;
@@ -159,6 +168,8 @@ export class Pdf {
       ops.push(font);
       st.font = font;
     }
+    // (a word that begins with a sign: something changes before it, or the sign is taken for the end of the word before)
+    else if (up && up[0]) ops.push(`/${e.id} ${n2(size + 0.1)} Tf`, font);
     const sc = Math.round(scale * 1000) / 10;
     if (st.scale !== sc) {
       ops.push(`${sc} Tz`);
@@ -168,6 +179,7 @@ export class Pdf {
     const k = size * (sc / 100);
     let pos = xs[0];
     let s = '[<';
+    let lift = 0;
     for (let i = 0; i < g.length; i++) {
       const off = xs[i] - pos;
       if (Math.abs(off) > 0.004 * size) {
@@ -175,10 +187,16 @@ export class Pdf {
         s += `>${a}<`;
         pos += (-a / 1000) * k;
       }
+      if (up && (up[i] || 0) !== lift) {
+        lift = up[i] || 0;
+        ops.push(s + '>] TJ', `${n2(lift * size)} Ts`);
+        s = '[<';
+      }
       s += hex4(this.code(e, face, g[i], t[i]));
       pos += (face.adv[g[i]] / face.upem) * k;
     }
     ops.push(s + '>] TJ');
+    if (lift) ops.push('0 Ts');
   }
 
   /** A Latin word in a column of Chinese, turned to the right: its baseline at x, beginning at y. sh: its shape (faces.js). */
@@ -228,6 +246,7 @@ export class Pdf {
 
   /** A line of thickness w, by its points. */
   line(pts, w) {
+    if (this.mirror) pts = pts.map(([x, y]) => [this.w - x, y]);
     this.at.ops.push(`${n2(w)} w ${pts.map(([x, y], i) => `${n2(x)} ${n2(this.y(y))} ${i ? 'l' : 'm'}`).join(' ')} S`);
   }
 
@@ -238,7 +257,7 @@ export class Pdf {
       if (c[0] === 'Z') o.push('h');
       else {
         const v = [];
-        for (let i = 1; i < c.length; i += 2) v.push(n2(c[i]), n2(this.y(c[i + 1])));
+        for (let i = 1; i < c.length; i += 2) v.push(n2(this.mirror ? this.w - c[i] : c[i]), n2(this.y(c[i + 1])));
         o.push(v.join(' ') + ' ' + { M: 'm', L: 'l', C: 'c' }[c[0]]);
       }
     }
@@ -246,11 +265,13 @@ export class Pdf {
   }
 
   rect(x, y, w, h) {
+    if (this.mirror) x = this.w - x - w;
     this.at.ops.push(`${n2(x)} ${n2(this.y(y + h))} ${n2(w)} ${n2(h)} re f`);
   }
 
   /** im: { key, w, h, jpeg: bytes } or { key, w, h, grey|rgb: bytes, mask?: bytes } */
   image(im, x, y, w, h, flip = 0) {
+    if (this.mirror) x = this.w - x - w;
     let e = this.images.get(im.key);
     if (!e) this.images.set(im.key, (e = { id: 'I' + this.images.size, im }));
     this.at.images.add(e);

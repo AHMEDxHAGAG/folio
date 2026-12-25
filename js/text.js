@@ -4,12 +4,13 @@
 // stands, so that words can be marked, picked up and highlighted (words.js). And from the numbers printed at the heads
 // and feet of the pages, which page is called what.
 
+import { realPage } from './leaves.js';
 import { Util } from '../vendor/pdfjs/pdf.min.mjs';
 import * as notes from './textstore.js';
 
 // ------------------------------------------------------------------ the way words are compared
-const LIKE = { ς: 'σ', v: 'u', j: 'i', ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ı: 'i' };
-const GONE = /[\p{M}\p{Sk}\p{Cf}\u00ad\u2010\u2011¬\-'’‘ʼʹ′`´"“”„«»]/u;
+const LIKE = { ς: 'σ', v: 'u', j: 'i', ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ı: 'i', ى: 'ي', ی: 'ي', ک: 'ك', ة: 'ه', ۀ: 'ه', ہ: 'ه' };
+const GONE = /[\u0640\u05be\u05f3\u05f4\p{M}\p{Sk}\p{Cf}\u00ad\u2010\u2011¬\-'’‘ʼʹ′`´"“”„«»]/u;
 const folded = new Map();
 /** One character as it is compared: '' for what doesn't count. */
 function foldChar(c) {
@@ -136,7 +137,20 @@ export async function readPage(doc, n, place = 0) {
     add('\n', L.x1, L.x1);
     L = null;
   };
-  for (const it of items) {
+  let ours = 0;
+  for (const it of items) if (OURS.test(it.str)) ours += it.str.trim().length;
+  const fromRight = ours > 0.5 * all;
+  let sign = ''; // (Hebrew, Arabic: the vowel of a word's last letter, which comes by itself before the word)
+  for (let k = 0; k < items.length; k++) {
+    const it = items[k];
+    if (!it.width && /^\s*\p{M}+$/u.test(it.str) && OURS.test((items.slice(k + 1).find((o) => o.str.trim()) || { str: '' }).str)) {
+      sign = it.str.trim();
+      continue;
+    }
+    if (sign && it.str.trim()) {
+      it.str += sign;
+      sign = '';
+    }
     // (type/compose.js: a soft hyphen before the last letter says that the word goes on in the next line)
     if (/\u00ad.$/u.test(it.str)) it.str = it.str.replace(/\u00ad(.)$/u, '$1\u00ad');
     if (!it.str) {
@@ -149,9 +163,14 @@ export async function readPage(doc, n, place = 0) {
     const x0 = m[4];
     const x1 = turned ? x0 + h : x0 + it.width;
     const base = m[5];
+    const left = !turned && OURS.test(it.str); // (Hebrew, Arabic: read from the right)
     if (L) {
-      const same = Math.abs(base - L.by) < 0.5 * Math.max(h, L.hy) && x0 > L.px - 0.6 * L.hy && x0 < L.px + 2.6 * Math.max(h, L.hy) && !turned && !L.turned;
-      if (!same) close();
+      const level = Math.abs(base - L.by) < 0.5 * Math.max(h, L.hy) && !turned && !L.turned;
+      // (a line from the right goes on at its left; a few Latin words in it begin further on, and come back)
+      const back = level && (left || L.left) && x1 < L.qx + 0.6 * L.hy;
+      if (back || (level && L.left && x0 > L.wx - 0.6 * L.hy && x1 < L.px)) {
+        if ((back ? L.qx - x1 : x0 - L.wx) > 0.16 * Math.min(h, L.hy)) if (!/[\s\u00ad]$/.test(str) && !/^\s/.test(it.str)) add(' ', ox + x1 * sx, ox + Math.max(x1, L.qx) * sx);
+      } else if (!level || x0 <= L.px - 0.6 * L.hy || x0 >= L.px + 2.6 * Math.max(h, L.hy)) close();
       else if (x0 - L.px > 0.16 * Math.min(h, L.hy) && !/[\s\u00ad]$/.test(str) && !/^\s/.test(it.str)) add(' ', ox + L.px * sx, ox + x0 * sx);
     }
     if (!it.str.trim()) {
@@ -165,7 +184,7 @@ export async function readPage(doc, n, place = 0) {
       xe.pop();
     }
     big = L ? big : null;
-    if (!L) L = { a: str.length, b: 0, x0: Infinity, x1: 0, y0: Infinity, y1: 0, base: 0, h: 0, by: base, hy: h, px: x1, turned };
+    if (!L) L = { a: str.length, b: 0, x0: Infinity, x1: 0, y0: Infinity, y1: 0, base: 0, h: 0, by: base, hy: h, px: x1, qx: x0, wx: x1, left: fromRight, turned };
     const st = styles[it.fontName] || {};
     const up = Math.min(0.95, Math.max(0.68, st.ascent || 0.8));
     const down = Math.min(0.34, Math.max(0.16, -(st.descent || -0.2)));
@@ -173,7 +192,10 @@ export async function readPage(doc, n, place = 0) {
       L.by = base;
       L.hy = h;
     }
+    L.left ||= left;
     L.px = Math.max(L.px, x1);
+    L.qx = Math.min(L.qx, x0);
+    L.wx = x1; // (where the last word ends)
     L.x0 = Math.min(L.x0, ox + x0 * sx);
     L.x1 = Math.max(L.x1, ox + x1 * sx);
     L.y0 = Math.min(L.y0, oy + (base - up * h) * sy);
@@ -183,8 +205,9 @@ export async function readPage(doc, n, place = 0) {
     if (place && !turned && it.str.length > 1) {
       const r = reach(it.str, st.fontFamily || '');
       for (let i = 0; i < it.str.length; i++) {
-        xs.push(ox + (x0 + r[i] * it.width) * sx);
-        xe.push(ox + (x0 + r[i + 1] * it.width) * sx);
+        const [a, b] = left ? [1 - r[i + 1], 1 - r[i]] : [r[i], r[i + 1]];
+        xs.push(ox + (x0 + a * it.width) * sx);
+        xe.push(ox + (x0 + b * it.width) * sx);
       }
       str += it.str;
     } else add(it.str, ox + x0 * sx, ox + x1 * sx);
@@ -298,6 +321,7 @@ function readColumns(items, styles, vp, place) {
   return place ? { str, xs, xe, ys, ye, lines, place, down: true } : { str };
 }
 
+const OURS = /[\p{Script=Hebrew}\p{Script=Arabic}]/u;
 const LETTER = /[\p{L}\p{M}\p{N}\p{Sk}'’ʼ\u00ad]/u;
 const ONE = /[\u3400-\u9fff\uf900-\ufaff\ud840-\udfff]/;
 let words = null; // (which Chinese signs make a word, where the browser knows)
@@ -327,6 +351,15 @@ export function letterAt(t, u, v, slack = Infinity, keep = null) {
   }
   if (!best || far > slack) return null;
   let i = best.a;
+  if (best.left) {
+    // (its letters come in no order from left to right: the nearest one)
+    let near = Infinity;
+    for (let k = best.a; k < best.b; k++) {
+      const d = Math.max(0, t.xs[k] - u, u - t.xe[k]) + (/\s/.test(t.str[k]) ? 1e-4 : 0);
+      if (d < near) [near, i] = [d, k];
+    }
+    return { line: best, i };
+  }
   while (i < best.b - 1 && (best.down ? t.ye[i] < v : t.xe[i] < u)) i++;
   return { line: best, i };
 }
@@ -363,6 +396,12 @@ export function boxes(t, a, b) {
     while (i < j && /\s/.test(t.str[i])) i++;
     while (j > i && /\s/.test(t.str[j - 1])) j--;
     if (i >= j) continue;
+    if (line.left) {
+      let [x0, x1] = [Infinity, -Infinity];
+      for (let k = i; k < j; k++) [x0, x1] = [Math.min(x0, t.xs[k]), Math.max(x1, t.xe[k])];
+      out.push({ line, x0, x1, y0: line.y0, y1: line.y1, a: i, b: j });
+      continue;
+    }
     out.push(line.down ? { line, x0: line.x0, x1: line.x1, y0: t.ys[i], y1: t.ye[j - 1], a: i, b: j } : { line, x0: t.xs[i], x1: t.xe[j - 1], y0: line.y0, y1: line.y1, a: i, b: j });
   }
   return out;
@@ -584,7 +623,9 @@ export class Numbers {
     this.meta = meta;
     this.N = meta.pages;
   }
+  /** (all of it is told by the PDF's own pages: a book read from right to left is counted from its other end) */
   off(n) {
+    n = realPage(this.meta, n);
     const { own, nums } = this.meta;
     let o;
     for (const [from, x] of own || []) if (from <= n) o = x;
@@ -596,9 +637,10 @@ export class Numbers {
   /** What page n is called. One without a number of its own: the PDF's, in brackets. */
   name(n) {
     const { own, nums } = this.meta;
-    if (nums && nums.labels && !(own && own.some(([from]) => from <= n))) return nums.labels[n - 1] || `(${n})`;
+    const r = realPage(this.meta, n);
+    if (nums && nums.labels && !(own && own.some(([from]) => from <= r))) return nums.labels[r - 1] || `(${r})`;
     const o = this.off(n);
-    return o == null || n - o < 1 ? `(${n})` : String(n - o);
+    return o == null || r - o < 1 ? `(${r})` : String(r - o);
   }
   get plain() {
     return this.name(1) === '1' && this.name(this.N) === String(this.N);
@@ -611,7 +653,7 @@ export class Numbers {
     if (best != null) return best;
     const bare = s.match(/^\(?(\d+)\)?$/);
     if (!bare) return null;
-    if (s.startsWith('(')) return Math.min(this.N, Math.max(1, +bare[1]));
+    if (s.startsWith('(')) return Math.min(this.N, Math.max(1, realPage(this.meta, +bare[1])));
     // (a number past the last, or one that isn't printed: the nearest there is)
     let far = Infinity;
     for (let n = 1; n <= this.N; n++) {
@@ -621,10 +663,11 @@ export class Numbers {
         best = n;
       }
     }
-    return best ?? Math.min(this.N, Math.max(1, +bare[1]));
+    return best ?? Math.min(this.N, Math.max(1, realPage(this.meta, +bare[1])));
   }
   /** Page n is printed `v`: from there on they count from that. null: as it was. */
   set(n, v) {
+    n = realPage(this.meta, n);
     const own = (this.meta.own || []).filter(([from]) => from !== n);
     if (v != null) own.push([n, n - v]);
     own.sort((a, b) => a[0] - b[0]);

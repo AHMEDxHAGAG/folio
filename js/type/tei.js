@@ -25,6 +25,7 @@ const greekOf = (t) =>
     .replace(/σ(?![\p{L}\p{M}'’])/gu, 'ς')
     .replace(/:/g, '·')
     .normalize('NFC');
+const headText = (h) => line(textOf({ kids: (function open(ks) { return ks.map((x) => (x.tag === 'lb' ? { t: ' ' } : x.tag === 'note' ? { t: '' } : x.kids ? { ...x, kids: open(x.kids) } : x)); })(h.kids) }));
 const LINE = '\u0003'; // (where a line of the printed page ends)
 const QUIET = new Set(['teiheader', 'pb', 'cb', 'fw', 'figure', 'graphic', 'anchor', 'addspan', 'delspan', 'app-note', 'bibl-note']);
 /** What stands in a line, a speech, a paragraph: → runs. on.note(node) is given its notes. */
@@ -58,6 +59,9 @@ function inline(node, on, s = 0) {
       } else if (tag === 'milestone') {
         const m = a.n && (on.mark ? on.mark(a) : a.unit === 'line' && on.prose ? a.n : '');
         if (m) out.push({ t: m, s: SUP | LNUM, sec: 1 }, { t: '\u2009', s: 0, sec: 1 });
+      } else if ((tag === 'ref' || tag === 'ptr') && on.far && on.far(k, true)) {
+        const id = on.far(k);
+        if (id) out.push({ n: id, s });
       } else if (tag === 'lb') add(LINE, s);
       else if (tag === 'label' && on.mark && n.tag === 'said') continue;
       else if (tag === 'gap') add(a.reason === 'lost' || a.rend ? '[…]' : '…', s);
@@ -110,16 +114,26 @@ export function readTei(src, name = '') {
   const root = parse(src);
   const head = one(root, 'teiheader');
   const t0 = head && one(head, 'titlestmt');
+  // (a library's own numbers and codes, and what it calls its edition, are no part of a name)
+  const bare = (n) => line(textOf({ kids: (function clean(k) { return k.filter((x) => x.tag !== 'idno').map((x) => (x.kids ? { ...x, kids: clean(x.kids) } : x)); })(n.kids) })).replace(/\s*:\s*(?:ELTeC|TEI|electronic|digital|XML)\s+(?:edition|version).*$/i, '');
   if (t0) {
     const titles = all(t0, 'title').filter((x) => !/^(?:sub|machine)$/.test(x.a.type || ''));
-    story.title = line(textOf(titles[0] || t0)).replace(/\s*[(.:]?\s*(?:Machine readable text|\(Greek\)\.?|\(English\)\.?|Greek|English)\s*\)?\s*$/i, '').replace(/\s*\[.*\]$/, '');
+    story.title = bare(titles[0] || t0).replace(/\s*[(.:]?\s*(?:Machine readable text|\(Greek\)\.?|\(English\)\.?|Greek|English)\s*\)?\s*$/i, '').replace(/(?<=\S)\s*\[.*\]$/, '').replace(/^\[(.*)\]\.?$/, '$1');
     const by = one(t0, 'author');
-    if (by) story.author = line(textOf(by));
+    // (“Tupper, Martin Farquhar (1810–1889)”)
+    if (by) story.author = bare(by).replace(/\s*\(?\b1\d{3}\??\s*[-–]\s*(?:1\d{3}\??)?\)?\.?$/, '').replace(/,\s*$/, '').replace(/^([\p{L}’' -]+), (\p{Lu}[\p{L}.’' -]+?)\.?$/u, '$2 $1');
     for (const e of all(t0, 'editor')) if (!/perseus|general/i.test(e.a.role || '')) story.others.push(line(textOf(e)));
   }
   const lic = head && (one(head, 'licence') || one(head, 'availability'));
   if (lic) story.rights.push(line(textOf(lic)).slice(0, 700));
-  const body = one(root, 'body') || root;
+  // (before and after the text itself: a preface, a dedication, who appears, an appendix; not a title page)
+  const text0 = one(root, 'text');
+  const extra = (tag) => (text0 ? text0.kids.filter((k) => k.tag === tag) : []).flatMap((k) => k.kids).filter((k) => k.tag && !/^(?:titlepage|doc\w+|pb|lb|milestone|divgen|listbibl)$/.test(k.tag) && !/contents|toc|titlepage|imprint|colophon|liminal|index|notes?$/i.test(`${k.a.type || ''} ${k.a['xml:id'] || ''}`) && !(k.kids || []).every((x) => x.tag === 'note' || x.tag === 'head' || !textOf(x.t !== undefined ? { kids: [x] } : x).trim()));
+  const own0 = one(root, 'body') || root;
+  const body = own0 === root || /perseus/i.test(src.slice(0, 5000)) ? own0 : { ...own0, kids: [...extra('front'), ...own0.kids, ...extra('back')] };
+  // (notes gathered at the end, and called from the text by their name)
+  const far = new Map(all(root, 'note').filter((n) => n.a['xml:id'] || n.a.id).map((n) => ['#' + (n.a['xml:id'] || n.a.id), n]));
+  const calls = new Set(all(body, 'ref').concat(all(body, 'ptr')).map((r) => r.a.target).filter((t) => far.has(t)));
   const main = all(body, 'div').find((d) => /^(?:edition|translation)$/.test(d.a.type || '')) || body;
   const sample = line(textOf(main)).slice(0, 400000);
   const t = tongue(sample);
@@ -131,7 +145,9 @@ export function readTei(src, name = '') {
 
   let count = 0;
   const on = {
-    note(n) {
+    far: (k, ask) => calls.has(k.a.target) && (ask || on.note(far.get(k.a.target), true)),
+    note(n, called = false) {
+      if (!called && calls.has('#' + (n.a['xml:id'] || n.a.id))) return null;
       const text = inline(n, { note: () => null });
       if (!text.some((r) => r.t && r.t.trim()) || /^(?:crux)$/.test(n.a.type || '')) return null;
       const id = 'n' + ++count;
@@ -283,7 +299,8 @@ function pieces(main, story, on) {
   /** Who says it, written out; how this book cuts him short. */
   const speaker = (label, who) => {
     const short = nameOf(line(label));
-    const full = who && (story.lang !== 'grc' || /\p{Script=Greek}/u.test(who)) ? line(who.replace(/^#/, '').replace(/[_#].*$/, '')) : '';
+    // (“#mrs_venn”: a name for machines)
+    const full = who && /^#?\p{Lu}/u.test(who) && (story.lang !== 'grc' || /\p{Script=Greek}/u.test(who)) ? line(who.replace(/^#/, '').replace(/[_#].*$/, '')) : '';
     const name = full && flat(full)[0] === flat(short)[0] ? full : short;
     if (!forms.has(name)) forms.set(name, new Map());
     forms.get(name).set(short, (forms.get(name).get(short) || 0) + 1);
@@ -344,13 +361,15 @@ function pieces(main, story, on) {
       const { tag, a } = k;
       if (tag === 'div' || /^div\d$/.test(tag)) {
         const kind = (a.subtype || a.type || '').toLowerCase();
-        const h = k.kids.find((x) => x.tag === 'head');
-        const title = h ? line(textOf(h)) : '';
+        // (“CHAPTER II.”, and in a second one its name)
+        const hs = k.kids.filter((x) => x.tag === 'head');
+        const h = hs[0];
+        const title = hs.map(headText).filter(Boolean).join(' ').replace(/(?<=^\W*\p{L}+ (?:\d+|[IVXLC]+)) (?=\p{Lu})/u, '. ');
         const n = (a.n || '').replace(/^urn:.*[:.]/, '');
         const own = !NODIV.test(kind) || (a.type === 'textpart' && n) || title;
         if (own) path.push({ k: kind === 'textpart' ? '' : kind, n: n || title || String(out.length), ...(title && /\p{L}{2}/u.test(title) && { t: /^\d+$/.test(n) && !/^\W*(?:\d|[IVXLC]+\b)/.test(title) && kind !== 'book' && title.length > 3 ? `${n}. ${title}` : title }) });
         fresh = 0;
-        walk({ kids: k.kids.filter((x) => x !== h) });
+        walk({ kids: k.kids.filter((x) => !hs.includes(x)) });
         if (own) path.pop();
         fresh = 0;
       } else if (tag === 'head') put(inline(k, on), { title: true });
@@ -364,7 +383,8 @@ function pieces(main, story, on) {
         if (s && out[at]) out[at].who = speaker(textOf(s), a.who);
       } else if (tag === 'l') put(inline(k, on), { cls: 'verse' });
       else if (tag === 'stage') put(inline(k, on), { cls: 'stage' });
-      else if (tag === 'list') walk(k);
+      else if (tag === 'list' || tag === 'castlist' || tag === 'castgroup') walk(k);
+      else if (tag === 'castitem') paragraph(k, { go: false });
       else if (tag === 'table') {
         const rows = all(k, 'row').map((r) => r.kids.filter((c) => c.tag === 'cell').map((c) => ({ runs: inline(c, on) })));
         const wide = Math.max(0, ...rows.map((r) => r.length));

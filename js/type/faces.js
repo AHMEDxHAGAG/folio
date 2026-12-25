@@ -3,7 +3,7 @@
 // spreads on paper, and no two letters are alike, is seen to when a page is drawn, as for any PDF: press.js.)
 
 import { greekNumber } from './letters.js';
-import { RTL, seen } from './rtl.js';
+import { OURS, RTL, goesRight, seen } from './rtl.js';
 const dec = new TextDecoder();
 
 export async function inflate(bytes, how = 'gzip') {
@@ -55,6 +55,7 @@ export class Face {
     this.fina = num(meta.fina);
     this.vert = num(meta.vert);
     this.kernTables = meta.kern;
+    this.marks = meta.marks || null; // (vowel signs: { letter: { sign: [x, y] } })
     this.kerns = new Map();
   }
 
@@ -147,30 +148,32 @@ export class Case {
     if (has(own)) return own;
     if (has(this.r)) return this.r;
     if (this.greek && this.greek.has(cp)) return this.greek; // (no bold of its own: it is set a little wider, below)
-    for (const f of this.spare) if (f.has(cp)) return f;
-    return null;
+    const spare = this.spare.filter((f) => f.has(cp));
+    return spare.find((f) => style & B && /-b$/.test(f.name)) || spare.find((f) => !/^(?:hebrew|arabic)-b$/.test(f.name)) || spare[0] || null;
   }
 
   /**
    * A piece of a word: { runs: [{ face, size (of the text's), rise, g: [sort…], x: [where it starts, em], t: [what it says] }], w }.
    * Kept, for the same word comes again and again.
    */
-  shape(text, style, track = 0) {
-    const key = (track ? track + '|' : '') + style + '\u0000' + text;
+  shape(text, style, track = 0, way = '') {
+    const key = way + (track ? track + '|' : '') + style + '\u0000' + text;
     let s = this.words.get(key);
     if (s) return s;
-    s = this.make(text, style, track);
+    s = this.make(text, style, track, way);
     if (this.words.size > 60000) this.words.clear();
     this.words.set(key, s);
     return s;
   }
 
-  make(text, style, track) {
+  // (way, in a book read from the right: 'l', this stands among Latin words, 'r', among the others. Case.fromRight)
+  make(text, style, track, way) {
     const runs = [];
     let run = null;
     let w = 0;
     let prev = -1;
     if (style & WIDE) track += 0.11;
+    if (this.fromRight) style |= LNUM; // (figures as high as the letters around them)
     const put = (face, g, size, rise, says, more = 0) => {
       if (!run || run.face !== face || run.size !== size || run.rise !== rise) {
         run = { face, size, rise, g: [], x: [], t: [] };
@@ -191,14 +194,40 @@ export class Case {
       w += ((face.adv[g] || 0) / face.upem) * size + track + more;
       prev = g;
     };
-    if (RTL.test(text)) {
-      // (what is read there is the piece as it was written: its first sign says all of it)
-      seen(text.normalize('NFC')).forEach((u, k) => {
+    if (RTL.test(text) || way === 'r' || (this.fromRight && way !== 'l' && !goesRight(text) && /[^\p{N}]/u.test(text))) {
+      // (each sign says its letter, one that stands for two the second first: whoever reads the page turns all of it back)
+      track = 0; // (its letters hang together)
+      let kind = '';
+      seen(text.normalize('NFC')).forEach((u) => {
         const cp = u.c.codePointAt(0);
         const f = this.faceFor(cp, style) || this.faceFor(0x25a1, style);
-        if (f) put(f, f.map.get(f.map.has(cp) ? cp : 0x25a1), 1, 0, k ? '' : text);
+        if (!f) return;
+        const g = f.map.get(f.map.has(cp) ? cp : 0x25a1);
+        // (stops, brackets and figures by themselves: each piece is read in its own way)
+        const now = OURS.test(u.c) ? 'r' : /[\p{L}\p{N}]/u.test(u.c) ? 'n' : '';
+        if (this.fromRight && (!now || now !== kind)) run = null;
+        kind = now;
+        put(f, g, 1, 0, Array.from(u.says).filter((c) => !(u.marks || []).includes(c)).reverse().join(''));
+        // (its vowel signs: each where the letter, or the sign put there before, has a place for it)
+        const x = run.x[run.x.length - 1];
+        let on = [g, 0, 0];
+        let signs = 0;
+        // (what doubles a letter stands next to it, its vowel over that)
+        for (const c of (u.marks || []).sort((a, b) => (b === '\u0651') - (a === '\u0651'))) {
+          const m = f.map.get(c.codePointAt(0));
+          if (m === undefined || !f.marks) continue;
+          const over = f.marks[on[0]] && f.marks[on[0]][m];
+          const at = on[0] !== g && over ? [on[1] + over[0], on[2] + over[1]] : (f.marks[g] && f.marks[g][m]) || [(f.adv[g] - f.adv[m]) / 2, 0];
+          // (written down before the letter, the last first: turned back, they come after it)
+          run.up ||= [];
+          const n = run.g.length - 1 - signs++;
+          for (const [k, v] of [['g', m], ['x', x + at[0] / f.upem], ['t', c]]) run[k].splice(n, 0, v);
+          for (let q = run.up.length; q < n; q++) run.up.push(0);
+          run.up.splice(n, 0, at[1] / f.upem);
+          if (over || on[0] === g) on = [m, at[0], at[1]];
+        }
       });
-      return { runs, w };
+      return { runs: this.fromRight ? runs.reverse() : runs, w }; // (written down in the order they are read in)
     }
     const said = Array.from(text.normalize('NFC'));
     const chars = this.mono && /[\u0370-\u03ff\u1f00-\u1fff]/.test(text) ? oneAccent(said) : said;
@@ -222,7 +251,7 @@ export class Case {
       let ch = chars[k];
       const says = ch === 'ſ' ? 's' : said[k];
       let cp = ch.codePointAt(0);
-      if (cp === 0xad || cp === 0x200b || cp === 0x2060) continue;
+      if (cp === 0xad || cp === 0x200b || cp === 0x2060 || (cp >= 0xfe00 && cp < 0xfe10)) continue;
       if (cp === 0x2009 || cp === 0x200a) {
         w += 0.16;
         continue;
@@ -289,7 +318,7 @@ export class Case {
     if (!face) {
       // put together from a letter and its accent; or left out, and counted
       const apart = String.fromCodePoint(cp).normalize('NFD');
-      if (apart.length > 1) {
+      if ([...apart].length > 1 && this.faceFor(apart.codePointAt(0), style)) {
         let first = true;
         for (const c of apart) {
           if (this.faceFor(c.codePointAt(0), style)) this.one(c.codePointAt(0), style, put, size, rise, first ? says : '');

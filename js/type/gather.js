@@ -60,7 +60,62 @@ export function closeUp(story) {
   }
 }
 
+const HIGH = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const low = (t) => [...t].map((c) => HIGH.indexOf(c)).join('');
+/**
+ * “1. …”, “(1) …”, “¹ …” one under the other after “Notes”, and [1], (1) or ¹ in the text: as if all of them were written
+ * [1]. Only where nearly every number is called, in its order.
+ */
+function likeOthers(story) {
+  const { blocks } = story;
+  const LIST = /^\W*(?:foot|end)?(?:notes?|notizen|fu(?:ß|ss)noten|anmerkungen|note|notas|примечания|przypisy|noten|noter|references)\W*$/i;
+  const NO = /^\s*(?:\((\d{1,3})\)|(\d{1,3})[.)]|([⁰¹²³⁴-⁹]{1,3})[.)]?)\s*(?:\^\s*)?/;
+  const HAS = /[⁰¹²³⁴-⁹]/;
+  const no = (m) => (m ? +(m[1] || m[2] || low(m[3])) : 0);
+  for (let i = 0; i < blocks.length; i++) {
+    if (!blocks[i].runs || said(blocks[i]).length > 30 || !LIST.test(said(blocks[i]))) continue;
+    // (from here on: 1, 2, 3 …)
+    const own = [];
+    let k = i + 1;
+    for (; k < blocks.length && blocks[k].k === 'p' && blocks[k].runs; k++) {
+      const m = said(blocks[k]).match(NO);
+      if (m && no(m) === (own.length ? own[own.length - 1].n + 1 : no(m))) own.push({ n: no(m), k, cut: m[0].length });
+      else if (!own.length || said(blocks[k]).length > 1500) break;
+    }
+    if (own.length < 2) continue;
+    let from = i - 1;
+    while (from > 0 && !(blocks[from].runs && LIST.test(said(blocks[from])) && said(blocks[from]).length < 30)) from--;
+    const text = blocks.slice(Math.max(0, from), i).filter((b) => b.k === 'p' && b.runs);
+    const all = text.map(said).join('\n');
+    const ways = [[/\[(\d{1,3})\]/g, (m) => +m[1]], [/([⁰¹²³⁴-⁹]{1,3})/g, (m) => +low(m[1])], [/(?<=[\p{L}.,;:!?”"’'»])\s?\((\d{1,3})\)/gu, (m) => +m[1]]];
+    const want = new Set(own.map((o) => o.n));
+    const way = ways.find(([re, val]) => new Set([...all.matchAll(re)].map(val).filter((n) => want.has(n))).size >= 0.75 * want.size);
+    if (!way) continue;
+    if (way !== ways[0]) for (const b of text) b.runs = b.runs.map((r) => (r.t ? { ...r, t: r.t.replace(way[0], (...m) => (want.has(way[1](m)) ? `[${way[1](m)}]` : m[0])) } : r));
+    for (const o of own) {
+      const b = blocks[o.k];
+      blocks[o.k] = { k: 'p', runs: [{ t: `[${o.n}] `, s: 0 }, ...trimmed(part(b.runs, o.cut))] };
+    }
+    i = k - 1;
+  }
+  // (one under the other without such a line before them: only the raised ones are sure)
+  if (blocks.some((b) => b.k === 'p' && b.runs && /^\s*[⁰¹²³⁴-⁹]{1,3}\s*\p{Lu}/u.test(said(b)))) {
+    const own = new Map(blocks.map((b, i) => [i, b.k === 'p' && b.runs ? said(b).match(/^\s*([⁰¹²³⁴-⁹]{1,3})\s*(?=\S)/) : null]).filter(([, m]) => m));
+    const want = new Set([...own.values()].map((m) => +low(m[1])));
+    const got = new Set(blocks.filter((b, i) => b.k === 'p' && b.runs && !own.has(i)).flatMap((b) => [...said(b).matchAll(/[⁰¹²³⁴-⁹]{1,3}/g)].map((m) => +low(m[0]))));
+    if (own.size > 1 && [...want].filter((n) => got.has(n)).length >= 0.75 * want.size) {
+      blocks.forEach((b, i) => {
+        if (b.k !== 'p' || !b.runs || !HAS.test(said(b))) return;
+        const m = own.get(i);
+        if (m) b.runs = [{ t: `[${+low(m[1])}] `, s: 0 }, ...trimmed(part(b.runs, m[0].length))];
+        b.runs = b.runs.map((r) => (r.t ? { ...r, t: r.t.replace(/[⁰¹²³⁴-⁹]{1,3}/g, (q) => (want.has(+low(q)) ? `[${+low(q)}]` : q)) } : r));
+      });
+    }
+  }
+}
+
 export function gatherNotes(story) {
+  likeOthers(story);
   const { blocks } = story;
   const bodies = []; // { id, from, to (blocks), notes: [block] }
   const isRuns = (b) => b.k === 'p' && b.runs;
