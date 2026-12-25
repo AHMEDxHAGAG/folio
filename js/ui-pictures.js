@@ -17,7 +17,7 @@ export const tile = (name, k, n, over = 0) => {
 };
 export const LIGHT_TILES = ['candle', 'oil', 'desk', 'fire', 'sun', 'rain'];
 export const BOARD_TILES = ['none', 'painted', 'oak', 'glass'];
-export const FACE_TILES = ['garamond', 'source', 'basker', 'termes', 'modern', 'noto', 'inter', 'jost', 'courier'];
+export const FACE_TILES = ['garamond', 'source', 'basker', 'termes', 'modern', 'fell', 'noto', 'inter', 'jost', 'courier'];
 export const SKIN_TILES = ['papyrus', 'parchment', 'bamboo', 'letter', 'indigo'];
 
 function load(name) {

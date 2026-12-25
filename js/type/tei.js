@@ -681,6 +681,7 @@ export function fromLibrary(d) {
   const caps = (s) => (s && !/\p{Ll}{2}/u.test(s.replace(/\b(?:Trag|Comic|Epic|Phil|Hist)\.?$/, '')) ? nameOf(s.replace(/\s+(?:Trag|Comic|Epic|Phil|Hist|Lyr|Eleg|Med|Rhet|Scr\. Eccl)\.?$/, '')) : s || '');
   story.title = d.titleGreek || d.title || '';
   if (d.titleGreek && d.title && d.title !== d.titleGreek) story.subtitle = d.title;
+  story.greekTitle = d.titleGreek || '';
   story.author = caps(d.author || d.authorityName || '');
   story.year = +(String(d.date || '').match(/\d{4}/) || [0])[0];
   for (const e of d.editors || []) story.others.push(typeof e === 'string' ? e : e.name || '');

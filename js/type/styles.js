@@ -1,7 +1,9 @@
-// How a text may be made into a book: a few styles, named for the kind of book they make, most of them of our own time. A
+// How a text may be made into a book: a few styles, named for the kind of book they make, some of our own time, some of the text's. A
 // style decides everything there is to decide; the reader may change the few things that matter to them, and the rest follows.
 // Beside them a cabinet of curiosities: how a page looked before there were books like ours. Each says for which texts it is
 // (`suits`), and `easy` is what it becomes when it should only be looked at like that, not deciphered.
+
+import { eraOf } from './era.js';
 
 const base = {
   page: [130, 204], // mm
@@ -40,17 +42,21 @@ const base = {
 export const TYPES = {
   garamond: { name: 'EB Garamond', xh: 0.406 },
   source: { name: 'Source Serif', xh: 0.5, greek: 'didot-r', greekScale: 1.08 },
-  basker: { name: 'Libre Baskerville', xh: 0.53, greek: 'didot-r', greekScale: 1.14 },
-  termes: { name: 'Termes', xh: 0.45, greek: 'didot-r', greekScale: 0.98 },
+  basker: { name: 'Libre Baskerville', xh: 0.53, greek: 'porson-r', greekScale: 1.27 },
+  termes: { name: 'Termes', xh: 0.45, greek: 'porson-r', greekScale: 1.08 },
   modern: { name: 'Old Standard', xh: 0.456, greek: 'porson-r', greekScale: 1.1 },
+  fell: { name: 'Fell', xh: 0.458, greek: 'porson-r', greekScale: 1.1, plain: true },
   noto: { name: 'Noto Serif', xh: 0.536 },
   inter: { name: 'Inter', xh: 0.546 },
   jost: { name: 'Jost', xh: 0.46, greek: 'inter-r', greekScale: 0.86 },
   courier: { name: 'Courier Prime', xh: 0.451, greek: 'didot-r', greekScale: 0.98 },
 };
-const face = (n, more) => ({ r: n + '-r', i: n === 'courier' ? 'courier-r' : n + '-i', b: n + '-b', greek: TYPES[n].greek || null, greekScale: TYPES[n].greekScale || 1, ...more });
+// (plain: cut before there was a bold)
+const face = (n, more) => ({ r: n + '-r', i: n === 'courier' ? 'courier-r' : n + '-i', b: TYPES[n].plain ? null : n + '-b', greek: TYPES[n].greek || null, greekScale: TYPES[n].greekScale || 1, ...more });
 
-// the six: a novel as it is printed now
+const greek = (s) => (s.greek || 0) > 0.5;
+const ancient = (s) => /^(?:la|grc)\b/.test(s.lang || '') && !s.han;
+// the first is a novel as it is printed now
 export const STYLES = {
   novel: {
     ...base,
@@ -118,24 +124,59 @@ export const STYLES = {
     title: { size: 2, up: 1, track: 0.08, at: 0.16 },
     noteRule: 'short',
   },
-  // for working with: more on a page, room at the edge for a pencil, notes close by
-  study: {
+  // Dr Fell's types as private presses took them up again, and Oxford after them, from the 1870s to the 1920s: our spelling and our s,
+  // an initial, much paper about the page
+  press: {
     ...base,
-    type: 'termes',
-    heading: 'heros-b',
-    page: [148, 215],
-    measure: 102,
-    depth: 174,
-    inner: 0.36,
-    size: 10,
-    lead: 1.24,
-    headStyle: { size: 0.74, d: 1, side: 1, rule: 1, folio: 0.8 },
-    opening: { left: 1, sink: 0.6, number: { size: 1, d: 1, after: 0 }, title: { size: 1.7, d: 1 }, rule: null, after: 1.4 },
-    heads: [{}, { size: 1.02, d: 1, left: 1, before: 1, after: 0 }, { size: 1, i: 1, left: 1, before: 1, after: 0 }],
-    title: { size: 2.4, d: 1, left: 1, at: 0.12 },
-    noteRule: 'full',
+    type: 'fell',
+    page: [134, 206],
+    measure: 92,
+    depth: 150,
+    size: 11.8,
+    lead: 1.16,
+    stop: 1.3,
+    thin: 0.06,
+    indent: 1.5,
+    folioLining: false,
+    paper: 'laid',
+    initial: 3,
+    leadCaps: true,
+    headStyle: { size: 0.98, i: 1 },
+    opening: { sink: 3, number: { size: 1.1, up: 1, track: 0.12, after: 0.5 }, title: { size: 1.4, up: 1, track: 0.06 }, rule: null, after: 1.8 },
+    heads: [{}, { size: 1.12, i: 1, before: 1, after: 1 }, { size: 1, i: 1, before: 1, after: 0 }],
+    title: { size: 2.3, up: 1, track: 0.07, at: 0.14, subI: 1, device: 'fleuron' },
+    breakMark: 'stars',
   },
-  // as it was done around 1900, for whoever likes that
+  // Greek (and Latin) as scholars read it: Porson's letters, a quiet page, who speaks at the head of his line, the numbers it is
+  // quoted by at the outer edge
+  critical: {
+    ...base,
+    suits: (s) => greek(s) || ancient(s),
+    type: 'modern',
+    page: [125, 190],
+    measure: 93,
+    depth: 152,
+    inner: 0.42,
+    size: 10.2,
+    lead: 1.29,
+    space: 0.31,
+    stop: 1.5,
+    indent: 1.35,
+    hang: 0.2,
+    verse: 1,
+    sigla: 1.02,
+    hyphenCost: 160,
+    secs: 0.84,
+    folioLining: false,
+    noteSize: 0.76,
+    headStyle: { size: 0.94, up: 1, track: 0.17, folio: 1 },
+    opening: { sink: 2.4, number: { size: 0.96, up: 1, track: 0.14, after: 0.6 }, title: { size: 1.22, up: 1, track: 0.16 }, rule: null, after: 1.8 },
+    heads: [{}, { size: 0.96, up: 1, track: 0.12, before: 2, after: 1 }, { size: 1, wide: 1, before: 1, after: 1 }],
+    title: { size: 1.8, up: 1, track: 0.14, at: 0.2, authorFirst: 1 },
+    breakMark: 'none',
+    greekNames: true,
+  },
+  // as it was done around 1900
   antique: {
     ...base,
     type: 'modern',
@@ -159,7 +200,6 @@ export const STYLES = {
   },
 };
 
-const greek = (s) => (s.greek || 0) > 0.5;
 const latin = (s) => !greek(s) && !s.han && !/^(?:he|yi|ar|fa|ur|ko|ja)\b/.test(s.lang || '');
 const german = (s) => /^de/.test(s.lang || '') && !s.han;
 const chinese = (s) => !!s.han;
@@ -430,30 +470,35 @@ export const CURIOS = {
 };
 
 const DATED = /\b(?:jan|jän|feb|mar|mär|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz])[a-zä]*\b|^\W*(?:den|am|the)?\s*\d{1,2}\.\s*\d{1,2}\./i;
-/** Which style becomes a text best, by itself: never a curiosity. */
+/** Which style becomes a text best, by itself: one of its own time, never a curiosity. */
 export function suggest(story) {
+  if (greek(story) || ancient(story)) return 'critical';
   if (!story.blocks) return 'novel'; // (only its language is known: a book in a style there is no longer, js/ui-type.js)
+  const era = eraOf(story);
+  if (era === 'early') return /^en/.test(story.lang || '') ? 'press' : 'classic';
+  if (era === 'old') return 'antique';
   const b = story.blocks;
   const said = (x) => (x.runs || []).map((r) => r.t || '').join('');
   const heads = b.filter((x) => x.k === 'h' && !x.join);
   const inner = heads.filter((x) => !x.open);
   const words = b.reduce((n, x) => n + said(x).length, 0) / 6;
   const notes = story.notes.size;
-  const tables = b.filter((x) => x.k === 'table' || x.k === 'pre').length;
+  const tables = b.filter((x) => x.k === 'table').length;
+  const code = b.filter((x) => x.k === 'pre').length;
   const plain = b.filter((x) => x.k === 'p');
   const talk = plain.filter((x) => /^[„“"«»‚‘—–]/.test(said(x))).length / (plain.length || 1);
   const per = (n) => (10000 * n) / (words + 1); // in ten thousand words
   // (a play whose lines were set as tables)
-  if (tables > 100 && tables > 0.4 * plain.length) return 'classic';
+  if (tables + code > 100 && tables + code > 0.4 * plain.length) return 'classic';
   // (a play or a poem: verse wants a page of its own kind)
   if (story.play || plain.filter((x) => x.cls === 'verse').length > 0.6 * plain.length) return plain.filter((x) => x.cls === 'verse').length > 0.3 * plain.length ? 'classic' : 'novel';
-  if ((tables > 5 && per(tables) > 3) || (notes > 60 && per(notes) > 30)) return 'study';
+  // (something about computers, a manual)
+  if (code > 3 && per(code) > 6) return 'modern';
+  if ((tables > 5 && per(tables) > 3) || (notes > 60 && per(notes) > 30)) return 'essay';
   if (talk > 0.3) return 'novel';
   // (letters, a diary)
   if (inner.length > 8 && inner.filter((x) => DATED.test(said(x))).length > 0.6 * inner.length) return 'novel';
   if (inner.length > 8 || notes > 12 || (heads.length > 6 && per(heads.length) > 3.6 && talk < 0.1)) return 'essay';
-  // the ancients
-  if ((story.greek || 0) > 0.5 || /^(la|grc)/.test(story.lang || '')) return 'classic';
   return talk < 0.02 && heads.length > 6 && per(heads.length) > 2.5 ? 'essay' : 'novel';
 }
 
@@ -468,7 +513,8 @@ export const START = { size: 2, lead: 1, wide: 1 };
  * head, hyphens (true, false, or nothing: the style's own) }.
  */
 export function lookFor(choice, story) {
-  const id = STYLES[choice.style] || (CURIOS[choice.style] && CURIOS[choice.style].suits(story)) ? choice.style : suggest(story);
+  const asked = STYLES[choice.style] || CURIOS[choice.style];
+  const id = asked && (!asked.suits || asked.suits(story)) ? choice.style : suggest(story);
   const own = STYLES[id] || CURIOS[id];
   let look = { ...base, ...own, id };
   if (choice.easy && own.easy) look = { ...look, ...own.easy };
@@ -479,7 +525,7 @@ export function lookFor(choice, story) {
   if (look.columnar) return { ...look, k: { size: SIZES[choice.size ?? START.size], lead: LEADS[choice.lead ?? START.lead], wide: WIDTHS[choice.wide ?? START.wide] }, easy: !!choice.easy, faces: {} };
   if (look.type) {
     const t = STYLES[id] && TYPES[choice.type] ? choice.type : look.type;
-    look.faces = face(t, look.heading ? { d: t === look.type ? look.heading : t + '-b' } : null);
+    look.faces = face(t, look.heading ? { d: t === look.type ? look.heading : t + (TYPES[t].plain ? '-r' : '-b') } : null);
     look.size *= (TYPES[look.type].xh / TYPES[t].xh) ** 0.92;
     look.typeName = TYPES[t].name;
     look.type = t;

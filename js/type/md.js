@@ -117,6 +117,7 @@ export function readMd(raw, name, story) {
   const get = (...ks) => ks.map((k) => about[k]).find(Boolean) || '';
   story.title ||= get('title');
   story.subtitle ||= get('subtitle', 'title_greek', 'title_original', 'original_title');
+  story.greekTitle ||= get('title_greek');
   story.author ||= get('author', 'authors', 'creator');
   story.year ||= +(get('year', 'date', 'published').match(/\d{4}/) || [0])[0];
   story.publisher ||= get('publisher');

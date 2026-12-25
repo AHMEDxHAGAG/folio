@@ -26,6 +26,7 @@ Under the SIL Open Font License 1.1 (below):
   song-*            from Noto Serif CJK SC. (c) 2017-2023 Adobe (http://www.adobe.com/)
   didot-*, porson-r, polyglot-r
                     from GFS Didot, GFS Porson and GFS Polyglot. Copyright (c) Greek Font Society (www.greekfontsociety.org)
+                    (porson-r: its letters made narrower, lower and heavier after a printed page, tools/type/porson.py)
   textura-r         from Missaali. Copyright (c) 2016, Tommi Syrjanen (tssyrjan@iki.fi)
   eadui-r           from Eadui. Copyright 2020 The Elstob Project Authors (b.tarde@gmail.com)
   fraktur-r         from UnifrakturMaguntia. Copyright (c) 2010, j. 'mach' wust

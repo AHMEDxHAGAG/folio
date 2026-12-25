@@ -112,6 +112,7 @@ export const LATIN = new Map([[0x3008, 0x27e8], [0x3009, 0x27e9], [0x2329, 0x27e
 const isGreek = (c) => (c >= 0x370 && c < 0x400) || (c >= 0x1f00 && c < 0x2000);
 // small capitals of a face without them: capitals, a little smaller
 const SMALL = 0.78;
+const STOPS = new Set(Array.from('.,;·’', (c) => c.codePointAt(0)));
 const RAISE = { sup: 0.36, size: 0.62 };
 
 /**
@@ -146,7 +147,7 @@ export class Case {
       if (f) return f;
     }
     const own = style & DISP && this.d ? (style & B ? this.db : this.d) : style & B ? this.b : style & I ? this.i : this.r;
-    if (isGreek(cp) && this.greek && !(style & B) && this.greek.has(cp)) return this.greek;
+    if ((isGreek(cp) || (this.porson && STOPS.has(cp))) && this.greek && !(style & B) && this.greek.has(cp)) return this.greek;
     const has = (f) => f.has(cp) && !this.holes.has(cp);
     if (has(own)) return own;
     if (has(this.r)) return this.r;
@@ -176,6 +177,7 @@ export class Case {
     let w = 0;
     let prev = -1;
     if (style & WIDE) track += 0.11;
+    this.porson = this.greek && this.greek.name === 'porson-r' && !(style & B) && /[\u0370-\u03ff\u1f00-\u1fff]/.test(text); // (its own stops after its own letters)
     if (this.fromRight) style |= LNUM; // (figures as high as the letters around them)
     const put = (face, g, size, rise, says, more = 0) => {
       if (!run || run.face !== face || run.size !== size || run.rise !== rise) {

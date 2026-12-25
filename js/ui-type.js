@@ -14,8 +14,9 @@ const NAMES = {
   essay: 'Essay',
   modern: 'Modern',
   classic: 'Classic',
-  study: 'Study',
+  critical: 'Critical',
   antique: 'Antique',
+  press: 'Fine press',
   roll: ['Papyrus roll', 'c. 100'],
   eadui: ['English scribe', 'c. 1020'],
   gutenberg: ['Gutenberg', '1455'],
@@ -52,7 +53,7 @@ export class TypeUI {
       'type',
       'Type',
       `<div data-pane="now">
-         <section><div class="styles" role="radiogroup" aria-label="Style">${Object.keys(STYLES).map(pic).join('')}</div></section>
+         <section><div class="styles" role="radiogroup" aria-label="Style">${this.stylesFor(text).map(pic).join('')}</div></section>
          ${suits.length ? `<section><button type="button" class="more" data-tab="then"><span>Curiosities</span>${ICON.right}</button></section>` : ''}
          <section id="ty-faces"><div class="faces" role="radiogroup" aria-label="Typeface">${Object.keys(TYPES)
            .map((k) => `<button type="button" role="radio" data-face="${k}" aria-checked="false"><i style="${tile('faces', FACE_TILES.indexOf(k), FACE_TILES.length).replace('background-image', '--m').replace('background-size', '--s').replace('background-position', '--at')}"></i><small>${esc(TYPES[k].name)}</small></button>`)
@@ -100,6 +101,12 @@ export class TypeUI {
   typeStory(text) {
     const suits = text.suits || [];
     return { lang: text.lang, greek: suits.includes('roll') ? 1 : 0, han: suits.includes('song') };
+  }
+
+  /** The styles there are for a text: what is made for Greek and Latin only stands first there, and nowhere else. */
+  stylesFor(text) {
+    const own = Object.keys(STYLES).filter((k) => !STYLES[k].suits || STYLES[k].suits(this.typeStory(text)));
+    return own.sort((a, b) => !!STYLES[b].suits - !!STYLES[a].suits);
   }
 
   syncType() {

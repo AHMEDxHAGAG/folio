@@ -113,8 +113,21 @@ export function longNames(full, story = null) {
     memo.set(k, out);
     return out;
   };
-  long.is = (k) => k in GROUPS || known.some((x) => x.k.startsWith(k) || x.words.some((w) => w.startsWith(k)) || near(x.k, k) < 3);
-  return long;
+  const is = (k) => k in GROUPS || known.some((x) => x.k.startsWith(k) || x.words.some((w) => w.startsWith(k)) || near(x.k, k) < 3);
+  if (!story) return Object.assign(long, { is });
+  // (how the edition itself cuts them short: rolesOf)
+  const briefs = (story.briefs ||= new Map());
+  const say = (short, at) => {
+    const name = long(short, at);
+    const s = short.trim().replace(/\.$/, '');
+    if (/^\p{Script=Greek}{2,4}$/u.test(s)) {
+      if (!briefs.has(name)) briefs.set(name, new Map());
+      const own = briefs.get(name);
+      own.set(s.toUpperCase(), (own.get(s.toUpperCase()) || 0) + 1);
+    }
+    return name;
+  };
+  return Object.assign(say, { is });
 }
 
 // ------------------------------------------------------------------ a typed text: who speaks, marked
@@ -361,7 +374,7 @@ export function asStage(runs) {
 // ------------------------------------------------------------------ strophes, at a line's end
 const STROPHE = /(?:(?:^|\s*)[[〈(]\s*|(?<=[.;·,!—])\s*|\s(?=\p{L}+\.\s*[αβγδεζηθικλμ]?\p{M}?[΄′ʹ'’´.]*\s*$))((?:στρ|ἀντ|ἀντιστρ|ἐπῳδ|ἐπωιδ|ἐπωδ|μεσῳδ|μεσωιδ|προῳδ|πρ(?:ο)?ωιδ|ἐφύμν|σύστ|ἀντισύστ)(?:\.|(?:ο[φψ][ήὴ]|[όὸ][ςσ]|[ήὴ]|ιον|ημα)?\.?(?!\p{L}))(?:\s*[αβγδεζηθικλμ]\p{M}?[΄′ʹ'’´]?\.?)?|(?:Str|Ant|Strophe|Antistrophe|Ép|Épode|Epode|Mésode|Prélude)\b\.?(?:\s*\d\.?)?)\s*[\])〉]?\s*$/u;
 // (“ἁλίρροθοιAnt. 3.”: a French edition's, run into the line)
-const LATIN = /(?<=^|[\u0370-\u03ff\u1f00-\u1fff\s.;·,!—–’'\]])((?:Str|Ant|Ép|Ep|Més)\.(?:\s*\d\.?)?)\s*$/u;
+const LATIN = /(?<=^|[\u0370-\u03ff\u1f00-\u1fff\s.;·,!—–‐’'\]-])((?:Str|Ant|Ép|Ep|Més)\.(?:\s*\d\.?)?)\s*$/u;
 const STROPHES = { str: 'στρ.', strophe: 'στρ.', ant: 'ἀντ.', antistrophe: 'ἀντ.', ep: 'ἐπῳδ.', epode: 'ἐπῳδ.', epodeς: 'ἐπῳδ.', mesode: 'μεσῳδ.', prelude: 'προῳδ.' };
 function strophe(t) {
   const m = t.match(STROPHE) || t.match(LATIN);
@@ -482,8 +495,14 @@ export function fromRows(rows, say, story) {
       return;
     }
     let t = r.t;
-    const st = strophe(t);
+    let st = strophe(t);
     if (st) t = st.rest;
+    // (marked one line late, in the middle of a word: the strophe begins with the line that word begins in)
+    const last = raw[raw.length - 1];
+    if (st && t && last && last.t && !last.strophe && !last.stage && /[\u0370-\u03ff\u1f00-\u1fff][-‐]$/.test(last.t)) {
+      last.strophe = st.name;
+      st = null;
+    }
     if (st && !t) return void raw.push({ strophe: st.name });
     let name = '';
     let brief = '';
@@ -609,7 +628,9 @@ export function rolesOf(blocks, story, forms = null) {
       if (!words.length || !/\p{Script=Greek}/u.test(words[0])) continue;
       // (Κῆρυξ, Κῆρυξ ἕτερος)
       const twin = words.length > 1 && names.some((o) => o !== n && first(o) === words[0]);
-      let s = '';
+      // (as the edition does, if it does: ΠΡΩ., ΕΡΜ.)
+      const own = !twin && !nth && story.briefs && [...(story.briefs.get(n) || [])].sort((a, b) => b[1] - a[1])[0];
+      let s = own && words[0].startsWith(own[0]) && own[0].length < words[0].length && !used.has(own[0] + '.') ? own[0] + '.' : '';
       for (let k = 2; k < 12 && (!s || used.has(s)); k++) s = (twin ? `${words[0].slice(0, 2)}. ${words[1].slice(0, k)}` : words[0].slice(0, k)) + (words[twin ? 1 : 0].length > k || words[0].length > k ? '.' : '') + (nth ? nth.replace('ʹ', '').toLowerCase() + 'ʹ' : '');
       used.add(s);
       if (s.length < n.length) sig.set(n, s);

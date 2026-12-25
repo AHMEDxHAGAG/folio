@@ -251,6 +251,7 @@ function gutenberg(s, story) {
   const start = s.search(/^\*\*\* ?START OF (?:THE|THIS) PROJECT GUTENBERG.*$/im);
   if (start >= 0) {
     const head = s.slice(0, start);
+    story.gutenberg = true;
     const get = (k) => (head.match(new RegExp(`^${k}:[ \\t]*(.+(?:\\n[ \\t]+\\S.*)*)`, 'im')) || [])[1]?.replace(/\s+/g, ' ').trim();
     story.title = quoted(get('Title') || '');
     story.said = get('Language') || '';
@@ -266,6 +267,7 @@ function gutenberg(s, story) {
   // (a file of the nineties: “*******The Project Gutenberg Etext of Euthyphro, by Plato*******”, and pages of small print)
   const old = start < 0 && s.slice(0, 1500).match(/^[\s*]*(?:The |This is the )?Project Gutenberg(?:['’]s)? E-?(?:text|book) (?:of |, )?(.+?)(?:,? by (.+?))?[\s*.]*$/im);
   if (old) {
+    story.gutenberg = true;
     story.title = quoted(old[1].replace(/^["“]|["”]$/g, '').trim());
     story.author = (old[2] || '').trim();
     const small = [...s.slice(0, 40000).matchAll(/^.*(?:\*END ?\*? ?THE SMALL PRINT|END THE SMALL PRINT).*$/gim)].pop();
