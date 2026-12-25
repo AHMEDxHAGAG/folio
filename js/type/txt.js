@@ -7,8 +7,9 @@
 // line was full; where it would, the line was ended on purpose: verse, a list, an address.
 
 import { I, B, SUP, LNUM } from './faces.js';
-import { gatherNotes, noEnd, noSmallPrint, oldPages, slanted, underscored } from './gather.js';
+import { closeUp, gatherNotes, noEnd, noSmallPrint, oldPages, slanted, underscored } from './gather.js';
 import { isMarkdown, readMd } from './md.js';
+import { SPEAKS, asPlay, capitals, fromRows, markSpeakers } from './plays.js';
 export { decodeText, noText } from './letterset.js';
 
 const WORDS = {
@@ -41,7 +42,7 @@ export function tongue(text) {
   }
   // German as it was spelt before 1901
   if (best === 'de' && ((s.match(/\b(?:Th(?:eil|ür|al|at|ier|or)|thun|muß|daß|seyn?|gieb)/g) || []).length > 3)) best = 'de-1901';
-  return { lang: best, greek };
+  return { lang: best, greek, none: !most };
 }
 
 /** Straight quotes round, hyphens for dashes long, three points one sign. */
@@ -116,9 +117,9 @@ export function inline(s) {
 }
 
 const NUMBER = '(?:[IVXLCDM]+|\\d{1,3}|[Oo]ne|[Tt]wo|[Tt]hree|[Ff]our|[Ff]ive|[Ss]ix|[Ss]even|[Ee]ight|[Nn]ine|[Tt]en|FIRST|SECOND|THIRD|FOURTH|THE \\w+|[A-ZÄÖÜ][\\p{L}-]{2,12})';
-const PART = new RegExp(`^(?:BOOK|PART|VOLUME|ACT|Book|Part|Volume|Act|BUCH|TEIL|THEIL|Buch|Teil|Theil|Band|LIVRE|PARTIE|TOME|Livre|Partie|LIBER|Liber|LIBRO|PARTE|Libro|Parte|(?:Erste[rs]?|Zweite[rs]?|Dritte[rs]?|Vierte[rs]?|Fünfte[rs]?) (?:Buch|Teil|Theil|Band)|ΒΙΒΛΙΟΝ)\\b.{0,60}$`, 'u');
-const CHAPTER = new RegExp(`^(?:CHAPTER|Chapter|CHAP\\.|Chap\\.|SCENE|Scene|CANTO|Canto|LETTER|Letter|KAPITEL|Kapitel|CAPITEL|Capitel|CHAPITRE|Chapitre|CAPITOLO|Capitolo|CAPÍTULO|Capítulo|CAPUT|Caput|§)\\s*${NUMBER}\\b.{0,90}$`, 'u');
-const ORDINAL = /^(?:\p{Lu}\p{L}+tes|\p{Lu}\p{L}+ter) (?:Kapitel|Capitel|Aufzug|Auftritt|Brief|Gesang|Abschnitt)\b.{0,70}$/u;
+const PART = new RegExp(`^(?:BOOK|PART|VOLUME|ACT|Book|Part|Volume|Act|BUCH|TEIL|THEIL|Buch|Teil|Theil|Band|LIVRE|PARTIE|TOME|Livre|Partie|LIBER|Liber|LIBRO|PARTE|Libro|Parte|ACTE|Acte|AKT|Akt|ATTO|Atto|ACTO|Acto|JORNADA|Jornada|(?:Erste[rs]?|Zweite[rs]?|Dritte[rs]?|Vierte[rs]?|Fünfte[rs]?) (?:Buch|Teil|Theil|Band)|ΒΙΒΛΙΟΝ)\\b.{0,60}$`, 'u');
+const CHAPTER = new RegExp(`^(?:CHAPTER|Chapter|CHAP\\.|Chap\\.|SCENE|Scene|SCÈNE|Scène|SZENE|Szene|SCENA|Scena|ESCENA|Escena|CANTO|Canto|LETTER|Letter|KAPITEL|Kapitel|CAPITEL|Capitel|CHAPITRE|Chapitre|CAPITOLO|Capitolo|CAPÍTULO|Capítulo|CAPUT|Caput|§)\\s*${NUMBER}\\b.{0,90}$`, 'u');
+const ORDINAL = /^\p{Lu}\p{L}+(?:te[rs]?|ième|ier|ière) (?:Kapitel|Capitel|Aufzug|Auftritt|Akt|Act|Acte|S[cz]ene|Scène|Bild|Brief|Gesang|Abschnitt|Tableau)\b.{0,70}$/u;
 const NUMERAL = /^(?:[IVXLC]+|\d{1,3})\.?$/;
 const HANHEAD = /^(?:第[〇零一二三四五六七八九十百千兩\d]+[章回節节卷部篇集折幕]|卷[〇零一二三四五六七八九十百上中下\d]+|[序跋]|序言|前言|自序|後記|后记|引子|楔子|尾聲|尾声|附錄|附录)(?:[\s:：.、]|$)?.{0,40}$/u;
 const HANPART = /^(?:第[〇零一二三四五六七八九十百千兩\d]+[卷部集]|[上中下][卷部編编])/u;
@@ -202,33 +203,23 @@ function itself(s, story) {
  * prose small figures where a new section begins.
  */
 function byReference(lines, story) {
-  const rows = lines.filter((l) => l.trim()).map((l) => l.match(/^([^\t]{1,32})\t+(.*)$/));
+  // (a name on a line of its own, without a reference, is who speaks)
+  const name = (l) => /^\s*[〈⟨<[]?\p{Lu}[\p{Lu}\p{M} .,'’΄〉⟩>\]]{1,40}(?:\s*\([^()]*\))?\s*$/u.test(l) && /\p{Lu}\p{M}*\p{Lu}/u.test(l);
+  const rows = lines.filter((l) => l.trim() && !name(l)).map((l) => l.match(/^([^\t]{1,32})\t+(.*)$/));
   if (rows.length < 8 || rows.filter(Boolean).length < 0.7 * rows.length) return null;
   const list = lines.map((l) => l.match(/^([^\t]{1,32})\t+(.*)$/) || [l, '', l]).map(([, ref, t]) => ({ ref: ref.trim(), t: t.trim() })).filter((r) => r.t || r.ref);
   const lens = list.map((r) => r.t.length).sort((a, b) => a - b);
-  const verse = lens[Math.floor(lens.length * 0.9)] < 75;
+  const verse = lens[Math.floor(lens.length * 0.9)] < 75 || !!story.inVerse;
+  if (verse) return fromRows(list, inline, story);
   // (what all references begin with says nothing)
   const same = list[1].ref.match(/^[^\d]*/)[0];
   const cut = same && list.filter((r) => r.ref.startsWith(same)).length > 0.8 * list.length ? same.length : 0;
   const out = [];
   let last = '';
   let who = '';
-  const solo = (t) => t.length < 32 && t === t.toUpperCase() && /^\p{Lu}[\p{Lu}\p{M} .'’]+$/u.test(t);
   for (const { ref, t } of list) {
     const r = ref.slice(cut);
     const m = t.match(/^\[(\p{L}{1,12}\.?)\]\s*(.*)$/u);
-    if (verse) {
-      if (solo(t)) {
-        out.push({ k: 'h', speaker: 1, lvl: 1, open: false, runs: [{ t, s: 0 }] });
-        continue;
-      }
-      // (5.3: the third line from line 5 on)
-      const q = r.match(/^(\d+)\.(\d+)$/) || r.match(/^(\d+)$/);
-      const no = q ? +q[1] + (q[2] ? +q[2] - 1 : 0) : 0;
-      out.push({ k: 'p', cls: 'verse', in: 0, runs: inline(t), ...(no && no % 5 === 0 ? { no: String(no) } : !q && r !== last ? { no: r } : {}) });
-      last = r;
-      continue;
-    }
     const runs = [];
     if (r && r !== last) runs.push({ t: r.replace(/^(\d+)\.([a-e])\b/, '$1$2'), s: SUP | LNUM, sec: 1 }, { t: '\u2009', s: 0, sec: 1 });
     last = r;
@@ -242,7 +233,6 @@ function byReference(lines, story) {
     if (before && before.k === 'p' && !m && !/[.!?;·:»”"]\s*$/.test(before.runs[before.runs.length - 1].t || '') && !who) before.runs.push({ t: ' ', s: 0 }, ...runs);
     else out.push({ k: 'p', runs });
   }
-  story.kindOf = verse ? 'verse' : 'prose';
   return out;
 }
 
@@ -451,36 +441,6 @@ function contentsOf(groups, from) {
   return sure.length ? { lists: sure, heads } : null;
 }
 
-/** “HAMLET.” again and again, a speech under it: who speaks in a play. */
-function speakersOf(groups) {
-  const name = (l) => {
-    const t = l.trim();
-    if (t.length > 44 || PART.test(t) || CHAPTER.test(t) || NUMERAL.test(t) || SOLO.test(t) || BREAK.test(t)) return '';
-    if (/^\p{Lu}[\p{Lu}\p{M}\d .,’'’&()-]+?[.:]?$/u.test(t) && /\p{Lu}{2}/u.test(t)) return norm(t);
-    return /^\p{Lu}[\p{L}\p{M} .’'-]{1,34}:$/u.test(t) && t.split(' ').length < 5 ? norm(t) : '';
-  };
-  // (“Socrates”, over what he says, with no point after it)
-  const mild = new Map();
-  for (const x of groups) if (x.lines.length > 1 && /^\s*\p{Lu}[\p{L}’'-]{2,20}(?: \p{Lu}[\p{L}’'-]{1,20})?$/u.test(x.lines[0]) && /^\s*[„“"‘'(\[—]*\p{Lu}/u.test(x.lines[1])) mild.set(norm(x.lines[0]), (mild.get(norm(x.lines[0])) || 0) + 1);
-  const soft = [...mild].filter(([, n]) => n > 5);
-  const count = new Map(soft.length > 1 ? soft : []);
-  groups.forEach((x, i) => {
-    const n = name(x.lines[0]);
-    if (!n) return;
-    const nx = groups[i + 1];
-    // (its speech in the same group, or in the next)
-    if (x.lines.length > 1 || (nx && nx.gap < 3 && !name(nx.lines[0]))) count.set(n, (count.get(n) || 0) + 1);
-  });
-  const often = [...count].filter(([, n]) => n > 3);
-  const total = often.reduce((s, [, n]) => s + n, 0);
-  if (often.length < 2 || total < 14 || total < 0.08 * groups.length) return null;
-  const known = new Set(count.keys());
-  return (x) => {
-    const n = name(x.lines[0]) || (soft.length > 1 && soft.some(([k]) => k === norm(x.lines[0])) ? norm(x.lines[0]) : '');
-    return !!n && known.has(n) && (often.some(([k]) => k === n) || x.lines.length > 1);
-  };
-}
-
 /** Words cut at a line's end go together again; “steam-/ship” keeps its hyphen if the text writes it so elsewhere. */
 function joiner(s, lang) {
   const whole = new Map();
@@ -534,6 +494,7 @@ export function readTxt(raw, name = '') {
   s = gutenberg(s, story);
   // (“Title: …” at its head is no Markdown, but is said there too)
   if (isMarkdown(s, name)) return readMd(/^\s*title:/i.test(s) ? itself(s, story) : s, name, story);
+  story.inVerse = /^format:?\s+verse\s*$/im.test(s.slice(0, 3000));
   s = itself(s, story);
   // pictures that are not here; a chapter's name may stand in their brackets
   s = s.replace(/^[ \t]*\[\s*(?:Illustration|Blank Page|Decoration|Picture|Frontispiece)\b((?:[^[\]]|\[[^[\]]*\]){0,1500})\]/gim, (m, t) => (t.split('\n').map((l) => l.replace(/[.\s]+$/, '').trim()).find((l) => CHAPTER.test(l) || PART.test(l)) || ''));
@@ -554,6 +515,11 @@ export function readTxt(raw, name = '') {
     return done(story);
   }
   lines = lines.map((l) => l.replace(/\t/g, '    '));
+  // (“~Franz.~”: letters set wide, as German books stress a word)
+  if (lines.filter((l) => /~[^~\s][^~]*~/.test(l)).length > 8) lines = lines.map((l) => l.replace(/~([^~\s](?:[^~]*[^~\s])?)~/g, '_$1_'));
+  // (a play: every speaker on a line of his own, with a mark before it)
+  const marked = story.han ? null : markSpeakers(lines);
+  if (marked) lines = marked;
   const first = grouped(lines);
   const { single, blanks } = first;
   const { groups, paged } = unpaged(first.groups);
@@ -594,7 +560,7 @@ export function readTxt(raw, name = '') {
     return caps >= 0.7 || free(ls, most - 1) >= 0.2 || most < 66 ? 1 : 0.5;
   };
 
-  const talks = story.han ? null : speakersOf(groups);
+  const talks = marked ? (x) => x.lines[0].startsWith(SPEAKS) : null;
   const list = contentsOf(groups, 0);
   const said = new Set(); // groups that are the list
   if (list) for (const l of list.lists) for (let i = l.from; i < l.to; i++) said.add(i);
@@ -669,26 +635,54 @@ export function readTxt(raw, name = '') {
   let play = null; // (mostly verse?)
   if (talks) {
     const many = groups.filter((x) => talks(x) && x.lines.length > 2);
-    play = many.filter((x) => ended(x.lines.slice(1), groups.indexOf(x)) === 1).length > 0.35 * many.length;
+    const total = many.reduce((n, x) => n + capitals(x.lines.slice(1), t.lang), 0);
+    play = total > 3 * many.length ** 0.5 || (total > -many.length && many.filter((x) => ended(x.lines.slice(1), groups.indexOf(x)) === 1).length > 0.35 * many.length);
   }
-  const isVerse = groups.map((x, i) => (said.has(i) || kinds[i] || (talks && talks(x)) || /^\s*\[(?:\d{1,4}|[a-z*†‡]|Footnote[^\]]*)[\]:]/.test(x.lines[0]) ? 0 : ended(x.lines, i)));
+  // (how far in speeches stand: what stands much further in goes on in another's line)
+  const usualIn = talks ? median(groups.flatMap((x, i) => (talks(x) ? (x.lines.length > 1 ? x.lines.slice(1) : (groups[i + 1] || { lines: [] }).lines).slice(0, 3) : []).map((l) => l.match(/^ */)[0].length))) || 0 : 0;
+  let speaks = false; // (his name stood alone, what he says is in the next group)
+  const isVerse = groups.map((x, i) => (said.has(i) || kinds[i] || (talks && talks(x)) || /^\s*\[(?:\d{1,4}|[a-z*†‡]|Footnote[^\]]*)[\]:]/.test(x.lines[0]) ? 0 : null));
+  // (a poem's lines begin with capitals, whatever the line before them ends with: that says more than how long they are)
+  const caps = groups.map((x, i) => (isVerse[i] === null ? capitals(x.lines, t.lang) : 0));
+  // (in a book of prose two such lines are chance)
+  const inProse = caps.filter((c) => c < -3).length > 4 * caps.filter((c) => c > 6).length;
+  isVerse.forEach((v, i) => v === null && (isVerse[i] = caps[i] > (inProse ? 8 : 3.5) ? 1 : caps[i] < -3 ? 0 : ended(groups[i].lines, i)));
+  const beside = (i, by) => {
+    for (let q = i + by, n = 0; groups[q] && n < 4; q += by, n++) if (Math.abs(caps[q]) > 3) return caps[q];
+    return 0;
+  };
+  isVerse.forEach((v, i) => {
+    const x = groups[i];
+    if (v === 1 || said.has(i) || kinds[i] || Math.abs(caps[i]) > 3 || (talks && talks(x)) || x.lines.length < 2) return;
+    const [a, b] = [beside(i, -1), beside(i, 1)];
+    if (caps[i] >= 0 && a >= 0 && b >= 0 && a + b > 3) isVerse[i] = 1;
+  });
+  // (as long as a verse gets here: one line by itself may be one)
+  const spans = groups.flatMap((x, i) => (caps[i] > 3.5 || (talks && talks(x) && capitals(x.lines.slice(1), t.lang) > 3.5) ? x.lines.slice(talks && talks(x) ? 1 : 0).map((l) => l.trim().length) : [])).sort((a, b) => a - b);
+  const longest = spans[Math.floor(spans.length * 0.97)] || 0;
   // (two or three lines that could be either are what stands beside them)
   const surely = isVerse.map((v, i) => v === 1 && groups[i].lines.length > 1);
   isVerse.forEach((v, i) => v === 0.5 && (isVerse[i] = surely[i - 1] || surely[i + 1] ? 1 : 0));
+  let counted = 0;
   const verses = (ls, gap) => {
-    const least = Math.min(...ls.map((l) => l.match(/^ */)[0].length));
+    const least = talks ? Math.min(usualIn, ...ls.map((l) => l.match(/^ */)[0].length)) : Math.min(...ls.map((l) => l.match(/^ */)[0].length));
     let before = null;
     ls.forEach((l, k) => {
       const inset = l.match(/^ */)[0].length;
-      const cnt = l.match(/^(.*\S)\s{2,}(\d{1,5})$/);
+      let cnt = l.match(/^(.*\S)\s{2,}(\d{1,5})$/);
+      // (“have earn’d395”: the count from the margin, stuck to the line)
+      const glued = !cnt && l.match(/^(.*[\p{L}\p{P}])(\d{1,4})$/u);
+      if (glued && +glued[2] % 5 === 0 && +glued[2] > 0 && (+glued[2] <= 30 || (+glued[2] > counted && +glued[2] <= counted + 60))) cnt = glued;
+      if (cnt) counted = +cnt[2];
       const text = (cnt ? cnt[1] : l).trim();
-      // (a line too long for the typist goes on, set in, on the next)
-      if (before && inset >= before.inset + 2 && before.len + 1 + firstWord(l) > wide - 1 && before.len > 0.7 * wide) {
+      // (a line too long for the typist goes on, set in, on the next; or not set in, but in small letters among capitals)
+      const rest = /^\p{Ll}/u.test(text) && ls.length > 3 && capitals(ls, t.lang) > 3.5;
+      if (before && (rest || inset >= before.inset + 2) && before.len + 1 + firstWord(l) > wide - 1 && before.len > 0.7 * wide) {
         before.b.runs = say(texts((before.text += ' ' + text)));
         before.len = l.length;
         return;
       }
-      const b = { k: 'p', cls: 'verse', in: Math.min(4, Math.round((inset - least) / 3)), gap: k === 0 && gap, runs: say(texts(text)), ...(cnt && { no: cnt[2] }) };
+      const b = { k: 'p', cls: 'verse', in: Math.min(4, Math.round((inset - least) / (talks && inset - least > 11 ? 2 : 3))), gap: k === 0 && gap, runs: say(texts(text)), ...(cnt && { no: cnt[2] }) };
       blocks.push(b);
       before = { inset, len: l.length, text, b };
     });
@@ -717,11 +711,15 @@ export function readTxt(raw, name = '') {
       bits.forEach((b, q) => blocks.push({ k: 'h', lvl: 0, lvl0: kinds[i], one: b, depth, open: !joined && !q, join: !!joined || q > 0, ...(named && named.has(i) && { toc: true }), runs: say(b.replace(/(?<=\p{L}{2})\.$/u, '')) }));
       continue;
     }
-    if (talks && talks(x)) {
-      blocks.push({ k: 'h', speaker: 1, lvl: 1, open: false, runs: say(x.lines[0].trim().replace(/[.:]$/, '')) });
-      if (x.lines.length === 1) continue;
-      x = { ...x, lines: x.lines.slice(1), inset: Math.min(...x.lines.slice(1).map((l) => l.match(/^ */)[0].length)) };
-      const v = x.lines.length === 1 ? play && x.lines[0].trim().length < 0.8 * wide : ended(x.lines, i) === 1 || (play && ended(x.lines, i) > 0);
+    if (speaks || (talks && talks(x))) {
+      if (talks(x)) {
+        const [who, act] = x.lines[0].slice(1).split('\u0002');
+        blocks.push({ k: 'h', speaker: 1, lvl: 1, open: false, runs: [...say(who.trim()), ...(act ? [{ t: '\u0002', s: 0 }, ...say(act)] : [])] });
+        if ((speaks = x.lines.length === 1)) continue;
+        x = { ...x, lines: x.lines.slice(1), inset: Math.min(...x.lines.slice(1).map((l) => l.match(/^ */)[0].length)) };
+      } else speaks = false;
+      const c = capitals(x.lines, t.lang);
+      const v = x.lines.length === 1 ? play && x.lines[0].trim().length <= Math.max(longest, 0.6 * wide) : c > (play ? 2 : 6) || (c > -2 && (ended(x.lines, i) === 1 || (play && (c > 0 || ended(x.lines, i) > 0))));
       if (v) {
         verses(x.lines, false);
         continue;
@@ -729,7 +727,7 @@ export function readTxt(raw, name = '') {
     } else if (isVerse[i] === 1 && !tableOf(x.lines) && !(x.lines.length > 1 && x.lines.filter((l) => /^\s*(?:\d{1,3}[.)]|[-*•–])\s+\S/.test(l)).length > 1 && /^\s*(?:\d{1,3}[.)]|[-*•–])\s/.test(x.lines[0]))) {
       verses(x.lines, prev?.cls === 'verse');
       continue;
-    } else if (x.lines.length === 1 && !single && !kinds[i] && [i - 1, i + 1].filter((q) => isVerse[q] === 1).length === 2 && one.length < 0.7 * wide) {
+    } else if (x.lines.length === 1 && !single && !kinds[i] && (([i - 1, i + 1].filter((q) => isVerse[q] === 1).length === 2 && one.length < 0.7 * wide) || (beside(i, -1) > 3 && beside(i, 1) > 3 && one.length <= longest && /^[“"‘'(—]*\p{Lu}/u.test(one)))) {
       verses(x.lines, prev?.cls === 'verse');
       continue;
     }
@@ -807,10 +805,12 @@ function frontOf(story, groups, kinds, said, single) {
 function done(story) {
   noSmallPrint(story);
   gatherNotes(story);
+  closeUp(story);
   slanted(story);
   oldPages(story);
   noEnd(story);
   open(story);
+  asPlay(story);
   return story;
 }
 /** Which headings begin a page: chapters of a page or more, not the numbers over short pieces. */

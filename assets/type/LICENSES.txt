@@ -1,5 +1,9 @@
 THE TYPEFACES AND WORD-DIVISION TABLES IN THIS FOLDER
 
+scenes.txt (no typeface: the lines of the 44 Greek plays by number, length and speaker)
+  Made from the Greek texts of the Perseus Digital Library (canonical-greekLit), Creative Commons Attribution-ShareAlike 4.0.
+  https://github.com/PerseusDL/canonical-greekLit   https://creativecommons.org/licenses/by-sa/4.0/
+
 Folio's typesetter (js/type) reads these files. Each typeface was cut down to the letters a book needs, brought to one size
 and packed (tools/type/fonts.py, han.py); they carry names of their own ("Folio ...") and are not the original fonts.
 
@@ -31,8 +35,8 @@ Under the Arphic Public License (below):
                     another size and renamed for Folio in December 2026. They may be used, changed and given on under the
                     same licence, and come without any warranty.
 
-Drawn for Folio (tools/type/hands.py with caps.py, hand.py, kurrent.py, school.py):
-  roll-r, minuscule-r, kurrent-r, school-r
+Drawn for Folio (tools/type/hands.py with caps.py and kurrent.py):
+  roll-r, kurrent-r
 
 Where words may be divided (hyph-*.txt): the pattern files of the TeX users' hyph-utf8 collection (https://github.com/hyphenation/tex-hyphen),
 unchanged, each under the free licence stated in its source there: German by the Deutschsprachige Trennmustermannschaft (MIT),

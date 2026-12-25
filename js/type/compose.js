@@ -40,6 +40,8 @@ export function roman(n, big = false) {
 
 const NUMBER = /^[\s§]*(?:[ivxlcdm]+|\d+)\s*[.)]?\s*$/i;
 
+const NAME = 0.82; // how large the names of those who speak are
+
 export class Book {
   /** story, look (an edition with the reader's own changes), type: Case, hyphens: (lang) => Hyphens|null */
   constructor(story, look, type, hyphens) {
@@ -66,7 +68,7 @@ export class Book {
     this.headY = look.top * MM + 7;
     this.nS = S * look.noteSize;
     this.nL = this.nS * (look.noteLead || 1.2);
-    this.noteM = look.side ? look.side.w * MM : this.M;
+    this.noteM = this.M;
     this.rows = new Map(); // block → its rows as they are set now
     this.alt = new Map(); // block → a line more or fewer
     this.memo = new Map();
@@ -107,8 +109,8 @@ export class Book {
       out.push({ k: 'h', lvl: 1, depth: 1, extra: 1, src, runs: [{ t: word }] });
       for (const id of ids) {
         const n = this.fixed.get(id);
-        const lead = look.numerals === 'greek' ? greekNumber(n) + ' ' : (look.numerals === 'letters' ? letterNumber(n) : n) + '. ';
-        this.words.get(id).forEach((b, q) => out.push({ ...b, cls: b.cls === 'verse' ? 'verse' : 'small', flat: 1, extra: 1, src, noteOf: [id, q, q ? 0 : lead.length], runs: q ? b.runs : [{ t: lead, s: LNUM }, ...b.runs.filter((x) => !x.n)] }));
+        const lead = this.mute(id) ? '' : look.numerals === 'greek' ? greekNumber(n) + ' ' : (look.numerals === 'letters' ? letterNumber(n) : n) + '. ';
+        this.words.get(id).forEach((b, q) => out.push({ ...b, cls: b.cls === 'verse' ? 'verse' : 'small', flat: 1, extra: 1, src, noteOf: [id, q, q ? 0 : lead.length], runs: q || !lead ? b.runs.filter((x) => !x.n) : [{ t: lead, s: LNUM }, ...b.runs.filter((x) => !x.n)] }));
       }
       ids = [];
     };
@@ -184,6 +186,11 @@ export class Book {
       out.push(justify ? { s: 1, w: sp * k, y: sp * 0.62 * k, z: sp * 0.3, at } : { s: 1, w: sp * k, y: 0.04, z: 0, at });
     };
     for (const run of runs) {
+      if (run.n && this.mute(run.n)) {
+        // (called by its line's number, not by a mark)
+        if (out.length) out.push({ w: 0, note: run.n, mute: 1, at, hr: 0 });
+        continue;
+      }
       if (run.n) {
         const fixed = this.fixed.get(run.n);
         const w = type.width(this.numeral(fixed || 1), SUP | LNUM);
@@ -340,14 +347,50 @@ export class Book {
       m.left = m.right = look.indent * S;
       if (m.first) m.first = 0.9 * look.indent * S;
     } else if (b.cls === 'verse') {
-      m.size = S * (look.verse || 0.96);
-      m.left = this.verseLeft() + (b.in || 0) * S * 1.1;
+      const sc = this.scene();
+      m.size = sc.size;
+      m.left = sc.left + (b.in || 0) * S * 1.1;
+      // (only a line that has a number makes room for it)
+      m.right = b.no ? sc.count : 0;
       m.first = 0;
       m.hang = 2 * S;
       m.justify = m.hyph = false;
+      // (it goes on where the line before it left off, if there is room; else as far in as it can)
+      const over = b.shift && this.story.blocks[i - 1];
+      if (over && over.cls === 'verse') {
+        const p = this.manner(over, i - 1);
+        const end = p.left + this.type.width(plainOf(over.runs), 0) * p.size + 0.45 * S;
+        const own = this.type.width(plainOf(b.runs), (b.runs[0] || {}).s & I) * m.size;
+        m.left = Math.max(sc.left + 1.5 * S, Math.min(end, M - m.right - own - 0.1 * S));
+      }
     } else if (b.cls === 'item') {
       m.left = (1.2 + 1.4 * (b.in || 0)) * S + look.indent * 0.4 * S;
       m.first = 0;
+    } else if (b.cls === 'stage') {
+      // (what is done stands under what is said, as far in)
+      m.size = S * 0.94;
+      m.left = this.scene().left;
+      m.right = this.scene().count;
+      m.first = 0;
+      m.justify = m.hyph = false;
+    } else if (b.cls === 'strophe') {
+      m.size = S * 0.84;
+      m.left = this.scene().left;
+      m.first = 0;
+      m.justify = m.hyph = false;
+    } else if (b.cls === 'cast') {
+      m.left = 2 * S;
+      m.hang = 1.4 * S;
+      m.first = 0;
+      m.justify = m.hyph = false;
+    } else if (b.play && this.scene().beside) {
+      m.size = this.scene().size;
+      m.left = this.scene().left;
+      m.first = b.who ? 0 : m.first;
+    } else if (b.play && this.story.play) {
+      // a play in prose: who speaks is said in the line, and stands out to the left
+      m.left = 1.3 * S;
+      m.first = b.who ? -1.3 * S : 0;
     } else if (b.cls === 'small') m.size = S * 0.86;
     if (b.k === 'p' && b.runs) {
       const t = plainOf(b.runs);
@@ -367,20 +410,61 @@ export class Book {
     return m;
   }
 
-  /** How far in verse stands: less where its lines are long, so that few of them must be broken; the same all through. */
-  verseLeft() {
-    if (this.vLeft === undefined) {
-      const { S, M, look } = this;
-      const size = S * (look.verse || 0.96);
-      const all = this.story.blocks.filter((b) => b.cls === 'verse' && b.k === 'p');
-      const some = all.filter((_, i) => i % Math.ceil(all.length / 600) === 0);
-      const w = some.map((b) => this.type.width(plainOf(b.runs), (b.runs[0] || {}).s & I) * size + (b.in || 0) * S * 1.1).sort((a, b) => a - b);
-      const long = w[Math.floor(w.length * 0.96)] || 0;
-      const most = Math.max(look.indent * S, 0.13 * M);
-      const least = all.some((b) => b.no) ? 2.5 * S : Math.min(most, 0.9 * S);
-      this.vLeft = Math.min(most, Math.max(least, M - long - 0.3 * S));
+  /**
+   * How verse and plays stand, decided once for the whole book: { left (where verse begins), size, count (the room its numbers
+   * take at the right edge), beside (names in a column of their own) or above (names over what is said) }.
+   */
+  scene() {
+    if (this.sc) return this.sc;
+    const { S, M, look, type, story } = this;
+    const size = S * (look.verse || 0.96);
+    const all = story.blocks.filter((b) => b.cls === 'verse' && b.k === 'p' && !b.shift);
+    const some = all.filter((_, i) => i % Math.ceil(all.length / 900) === 0);
+    const w = some.map((b) => type.width(plainOf(b.runs), (b.runs[0] || {}).s & I) * size + (b.in || 0) * S * 1.1).sort((a, b) => a - b);
+    const at = (q) => w[Math.min(w.length - 1, Math.floor(w.length * q))] || 0;
+    const count = all.some((b) => b.no) ? type.width('0000', 0) * S * 0.8 + 0.5 * S : 0;
+    if (story.play) {
+      const names = new Map(); // how wide each name is → how often it stands there
+      for (const b of story.blocks) {
+        if (!b.who || b.who === '—' || b.first) continue;
+        const n = b.sig || b.who;
+        if (!names.has(n)) names.set(n, { w: 0, n: 0 });
+        names.get(n).n++;
+      }
+      for (const [n, x] of names) x.w = ((l) => l.w * l.size)(this.whoLine(n));
+      const every = [...names.values()].sort((a, b) => a.w - b.w);
+      const verse = all.length > 0.3 * story.blocks.filter((b) => b.k === 'p').length;
+      // The narrower their column, the more verses stand in one line, but the more names need a line of their own over what is
+      // said: as wide as makes the fewest lines of both.
+      let best = null;
+      for (const x of [{ w: 0 }, ...every]) {
+        const col = Math.max(1.6 * S, x.w) + 0.7 * S;
+        if (col > 7.4 * S && best) break;
+        const room = M - col;
+        // (the tetrameters of a comedy are long: a little smaller, they stand in one line)
+        const by = Math.min(1, Math.max(0.92, room / (at(0.97) || 1)));
+        const over = (w.filter((q) => q * by > room).length / (w.length || 1)) * all.length;
+        const out = every.filter((q) => q.w > col - 0.4 * S).reduce((n, q) => n + q.n, 0);
+        const cost = over + 1.2 * out;
+        if (!best || cost < best.cost) best = { cost, over, out, col, by };
+      }
+      const speeches = every.reduce((n, q) => n + q.n, 0);
+      if (verse && best.over < 0.2 * all.length && best.out < 0.4 * speeches) return (this.sc = { beside: true, left: best.col, size: size * best.by, count });
+      return (this.sc = { above: verse, left: verse ? Math.min(1.4 * S, Math.max(0, M - count - at(0.96))) : 0, size, count });
     }
-    return this.vLeft;
+    const most = Math.max(look.indent * S, 0.13 * M);
+    this.sc = { left: Math.min(most, Math.max(Math.min(most, count ? 0 : 0.9 * S), M - count - at(0.96) - 0.3 * S)), size, count };
+    return this.sc;
+  }
+
+  /** Who speaks, as a line of small capitals. */
+  whoLine(who) {
+    const { look } = this;
+    const plain = look.lower || look.noSmall;
+    // (Greek has no small capitals: capitals, small)
+    const greek = isGreek(who);
+    const size = this.S * (plain ? 0.86 : greek ? 0.68 : NAME);
+    return this.tracked([{ t: look.typed !== undefined && look.noSmall ? who.toUpperCase() : who, s: plain ? 0 : greek ? UP : SC }], size, 1e6, plain ? 0 : greek ? 0.05 : 0.03)[0] || { w: 0, words: [], size, gap: 0, track: 0 };
   }
 
   /** A paragraph's lines: { a, b, items, m, dem }. */
@@ -391,7 +475,9 @@ export class Book {
     const m = this.manner(b, i);
     let runs = b.runs;
     let cap = null;
-    const lead = b.lead || (this.look.ekthesis && !b.cls && !b.align);
+    const lead = !(this.story.play && (b.cls || b.play)) && (b.lead || (this.look.ekthesis && !b.cls && !b.align));
+    const said = b.first || !b.sig ? b.who : b.sig;
+    if (b.who && b.play && !this.scene().beside) runs = [{ t: said, s: this.look.lower || this.look.noSmall ? 0 : SC }, { t: /[.!?…]$/.test(said) ? ' ' : '. ', s: 0 }, ...runs];
     if (lead) ({ runs, cap } = this.leadIn(runs, m));
     if (cap && cap.out) m.first = 0;
     const items = b.items0 && b.items0.of === this && !lead ? b.items0.v : this.items(runs, { justify: m.justify, hyph: m.hyph });
@@ -490,13 +576,24 @@ export class Book {
     if (b.k === 'p') {
       const set = this.lines(i, this.alt.get(i) || 0) || this.lines(i);
       const prev = this.story.blocks[i - 1];
-      const apart = b.gap || (prev && prev.k === 'p' && (prev.cls || '') !== (b.cls || '') && (b.cls === 'quote' || b.cls === 'verse' || prev.cls === 'quote' || prev.cls === 'verse'));
+      const apart = b.gap || (prev && prev.k === 'p' && (prev.cls || '') !== (b.cls || '') && (b.cls === 'quote' || b.cls === 'verse' || prev.cls === 'quote' || prev.cls === 'verse') && !/^(?:stage|strophe)$/.test(b.cls || '') && !/^(?:stage|strophe)$/.test(prev.cls || '') && !this.story.play);
       if (apart && prev && prev.k !== 'h') r.push({ gap: 1, i });
-      else if (look.apart && prev && prev.k === 'p' && !(b.cls === 'verse' || b.cls === 'item')) r.push({ gap: 1, i, tall: look.apart });
+      else if (look.apart && prev && prev.k === 'p' && !(b.cls === 'verse' || b.cls === 'item' || b.cls === 'stage' || b.cls === 'cast' || b.cls === 'strophe') && !(this.story.play && this.scene().beside)) r.push({ gap: 1, i, tall: look.apart });
+      if (b.cls === 'strophe' && prev && prev.k !== 'h' && !apart) r.push({ gap: 1, i });
+      // (names over what is said, where there is no room for them beside it)
+      const over = b.who && b.who !== '—' && b.cls && this.scene().above;
+      if (over) {
+        if (prev && prev.k !== 'h' && !apart) r.push({ gap: 1, i });
+        r.push({ i, name: b.first || !b.sig ? b.who : b.sig, keep: 1 });
+      }
+      // (his full name, once, or one too long for the column: over his words, from the edge of the names on)
+      const long = (n) => ((l) => l.w * l.size)(this.whoLine(n)) > this.scene().left - 0.3 * this.S;
+      const enter = !over && this.scene().beside && b.who && b.who !== '—' && ((b.first && b.sig) || long(b.sig || b.who));
+      if (enter) r.push({ i, name: b.first || !b.sig ? b.who : b.sig, enter: 1, keep: 1 });
       set.ls.forEach((ln, k) => {
         const notes = [];
         for (let q = ln.a; q <= ln.b; q++) if (set.items[q].note && !this.fixed.has(set.items[q].note)) notes.push(set.items[q].note);
-        r.push({ i, k, n: set.ls.length, set, notes: notes.length ? notes : null });
+        r.push({ i, k, n: set.ls.length, set, notes: notes.length ? notes : null, ...(!k && b.who && !enter && this.scene().beside && { who: b.sig || b.who }), ...(b.cls === 'strophe' && { keep: 1 }) });
       });
     } else if (b.k === 'h') {
       const hs = this.heading(b, i);
@@ -554,7 +651,7 @@ export class Book {
   /** A heading inside a chapter. */
   heading(b) {
     const { look } = this;
-    const h = b.speaker && look.lower ? { size: 1, left: 1, before: 1, after: 0 } : b.speaker && look.noSmall ? { size: 1, up: look.typed !== undefined ? 1 : 0, d: look.heading ? 1 : 0, left: 1, before: 1, after: 0 } : b.speaker ? { size: 0.9, sc: 1, track: 0.05, left: (look.heads[1] || {}).left, before: 1, after: 0 } : b.top ? { ...look.opening.title, before: 0, after: look.opening.after ?? 1 } : { ...look.heads[Math.min(look.running ? 1 + (b.lvl || b.depth || 0) : b.lvl, look.heads.length - 1)] };
+    const h = b.speaker && look.lower ? { size: 1, left: 1, before: 1, after: 0 } : b.speaker && look.noSmall ? { size: 1, up: look.typed !== undefined ? 1 : 0, d: look.heading ? 1 : 0, left: 1, before: 1, after: 0 } : b.speaker ? { size: 0.9, sc: 1, track: 0.05, left: (look.heads[1] || {}).left, before: 1, after: 0 } : b.top ? { ...look.opening.title, before: 0, after: look.opening.after ?? 1 } : { ...look.heads[Math.max(1, Math.min(look.running ? 1 + (b.lvl || b.depth || 0) : b.lvl || 0, look.heads.length - 1))] }; // (never the first: that is a chapter's own)
     // (typed in capitals: small ones that stand upright, for italics or bold would shout)
     if (!b.top && this.loud(b.runs, h)) Object.assign(h, { size: h.size * 0.84, i: 0, b: 0, up: 1, track: 0.07 });
     const size = this.S * h.size;
@@ -576,6 +673,7 @@ export class Book {
     const { type } = this;
     const words = [];
     for (const r of runs) {
+      if (r.n && this.mute(r.n)) continue;
       if (r.n) {
         words.push({ note: r.n, w: type.width('1', SUP | LNUM), glue: 1 });
         continue;
@@ -674,6 +772,12 @@ export class Book {
     r.push({ gap: 1, i });
   }
 
+  /** A note that begins with the number of its line: nothing calls it. */
+  mute(id) {
+    const b = this.words && this.words.get(id);
+    return !!(b && b[0] && b[0].mute);
+  }
+
   noteRows(id) {
     let r = this.notes.get(id);
     if (r) return r;
@@ -687,10 +791,11 @@ export class Book {
       const verse = b.cls === 'verse';
       const items = this.items(b.runs, { justify: this.look.justify && !verse, hyph: this.look.hyphens && !verse });
       for (const x of b.runs) if (x.n && !this.fixed.has(x.n) && !this.notes.has(x.n)) inner.push(x.n);
-      const ind = verse ? 3 : this.look.side ? (q ? 1 : 0) : 1.3 + (q ? 0 : 0.7);
-      const widthOf = (n) => all - (n ? (verse ? 3 : 0) : ind);
+      const ind = b.mute ? 0 : verse ? 3 : 1.3 + (q ? 0 : 0.7);
+      const hang = verse ? 3 : b.mute ? 1.3 : 0;
+      const widthOf = (n) => all - (n ? hang : ind);
       const ls = this.look.justify && !verse ? breakLines(items, widthOf, { hyphen: this.look.hyphenCost, give: this.look.give }) : fill(items, widthOf);
-      ls.forEach((ln, k) => r.push({ items, ln, x: (k ? (verse ? 3 : 0) : ind) * this.nS, len: widthOf(k), last: k === ls.length - 1, id, q, first: !q && !k, justify: this.look.justify && !verse }));
+      ls.forEach((ln, k) => r.push({ items, ln, x: (k ? hang : ind) * this.nS, len: widthOf(k), last: k === ls.length - 1, id, q, first: !q && !k, justify: this.look.justify && !verse }));
     });
     // (a note called in a note follows it)
     for (const q of inner) r.push(...this.noteRows(q));
@@ -708,14 +813,12 @@ export class Book {
     const H = most * L;
     let y = 0;
     let noteH = 0;
-    let noteS = 0;
     const gapN = 1.15 * L;
     const room = (extra) => H - extra - (noteH ? noteH + gapN : 0);
     for (const c of carry) {
       if (foot.length * nL + nL > 0.72 * H) break;
       foot.push(c);
-      if (this.look.side) noteS += nL;
-      else noteH += nL;
+      noteH += nL;
     }
     let left = carry.slice(foot.length);
     let shut = left.length > 0;
@@ -739,17 +842,6 @@ export class Book {
         fresh = [];
         for (const id of row.notes) fresh.push(...this.noteRows(id));
         add = fresh.length * nL + (noteH ? 0 : gapN);
-        if (this.look.side) {
-          // (notes in the margin take nothing from the page, as long as they fit beside it)
-          const free = Math.floor((H - noteS) / nL);
-          if (y + h > room(0) + 0.01) break;
-          foot.push(...fresh.slice(0, free));
-          noteS += Math.min(free, fresh.length) * nL + 0.5 * nL;
-          left = left.concat(fresh.slice(free));
-          if (left.length) shut = true;
-          fresh = null;
-          add = 0;
-        }
       }
       if (y + h > room(0) + 0.01) break;
       if (add && y + h > room(add) + 0.01) {
@@ -945,7 +1037,8 @@ export class Book {
         Sp += it.w;
         Y += it.y;
         Z += it.z;
-      } else if (it.note) {
+      } else if (it.mute) continue;
+      else if (it.note) {
         const sh = type.shape(this.numeral(note ? note(it.note) : 1), SUP | LNUM);
         parts.push({ sh, w: sh.w + 0.03, dx: 0.02 });
         T += sh.w + 0.03;
@@ -1090,8 +1183,24 @@ export class Book {
     return [x0, X];
   }
 
+  /** A speaker's name, from x on; it must be done where his words begin (left). '—': somebody else, nobody says who. */
+  putWho(pdf, who, x, left, y) {
+    const { S, look } = this;
+    const l = who === '—' ? this.one('—', 0, S * 0.9) : this.whoLine(who);
+    const room = left ? left - 0.45 * S : Infinity;
+    const w = l.w * l.size;
+    if (look.red) pdf.ink(look.red);
+    if (who === '—') this.putWords(pdf, l, x + room, y, 'r');
+    else {
+      const k = Math.min(1, room / w);
+      this.putWords(pdf, k < 1 ? { ...l, size: l.size * Math.max(0.7, k) } : l, x, y, 'l');
+    }
+    if (look.red) pdf.ink(look.ink);
+  }
+
   /** A line of spaced words (headings, running heads, the title page). at: 'c' centred on x, 'l' from it, 'r' up to it. */
   putWords(pdf, l, x, y, at = 'c', note = null) {
+    if (!l) return [x, x]; // (nothing to say: a name that is only blanks)
     let X = at === 'c' ? x - (l.w * l.size) / 2 : at === 'r' ? x - l.w * l.size : x;
     const x0 = X;
     for (const w of l.words) {
@@ -1119,15 +1228,14 @@ export class Book {
     const begun = new Set(p.foot.filter((f) => f.first).map((f) => f.id));
     let num = 0;
     const nums = new Map();
-    for (const id of order.keys()) if (begun.has(id)) nums.set(id, ++num);
-    for (const r of p.rows) for (const id of r.notes || []) if (!nums.has(id)) nums.set(id, ++num);
+    for (const id of order.keys()) if (begun.has(id) && !this.mute(id)) nums.set(id, ++num);
+    for (const r of p.rows) for (const id of r.notes || []) if (!nums.has(id) && !this.mute(id)) nums.set(id, ++num);
     const note = (id) => {
       if (this.fixed.has(id)) return this.fixed.get(id);
       if (!nums.has(id)) nums.set(id, ++num);
       return nums.get(id);
     };
     const spots = [];
-    const seen = new Map(); // (where a note is called)
     const red = (yes) => look.red && pdf.ink(yes ? look.red : look.ink);
     let line = 0;
     const base = top + 0.74 * S + (L - S) * 0.2;
@@ -1145,7 +1253,6 @@ export class Book {
           for (const q of g.runs) pdf.run(q.face, cap.size, x + m.left - (cap.out || 0), yy, q.g, q.x.map((v) => v * cap.size), cap.on ? q.t.map((v, n) => (n === q.t.length - 1 ? '\u00ad' + v : v)) : q.t);
           red(0);
         }
-        if (r.notes) for (const id of r.notes) if (!seen.has(id)) seen.set(id, y);
         if (look.paragraphos && !r.k && r.i && this.story.blocks[r.i - 1] && this.story.blocks[r.i].k === 'p' && line) {
           // (a short stroke under the line where another begins to speak)
           const who = (q) => q && (q.speaker || q.says);
@@ -1155,12 +1262,15 @@ export class Book {
             pdf.textBegin();
           }
         }
+        // (his name first, also in what is read out of the page: a word may go on in the next line)
+        if (r.who) this.putWho(pdf, r.who, x, m.left, y);
         const [a, b] = this.putLine(pdf, { items, ln, size: m.size, len: widthOf(r.k), x: X, y, justify: m.justify, last: r.k === r.n - 1 || items[ln.b].p === FORCED, center: m.center, end: m.end, note });
         spots.push([r.i, items[ln.a] && items[ln.a].at !== undefined ? items[ln.a].at : 0, a, b, y]);
         // the count of the lines, beside the verse
         const { no } = this.story.blocks[r.i];
-        if (no && !r.k) this.putWords(pdf, this.one(no, 0, S * 0.8), X - 0.75 * S, y, 'r');
-      } else if (r.head) {
+        if (no && !r.k) this.putWords(pdf, this.one(no, 0, S * 0.8), x + M, y, 'r');
+      } else if (r.name) this.putWho(pdf, r.name, r.enter ? x : x + this.scene().left, 0, y);
+      else if (r.head) {
         const h = r.head;
         red(1);
         if (h.words) this.putWords(pdf, h, h.center ? x + M / 2 : x, y, h.center ? 'c' : 'l', note);
@@ -1185,8 +1295,7 @@ export class Book {
       }
       line += r.tall || 1;
     }
-    if (p.foot.length && look.side) this.beside(pdf, p, x, top, seen, note, spots);
-    else if (p.foot.length) {
+    if (p.foot.length) {
       const { nS, nL } = this;
       const bottom = top + p.H;
       let y = bottom - (p.foot.length - 1) * nL - 0.2 * nS;
@@ -1197,7 +1306,7 @@ export class Book {
       else if (look.noteRule === 'short') rule(pdf, x, ry, 0.18 * M, 0.4);
       else if (look.noteRule === 'bar') bar(pdf, x, ry - 0.12 * S, 2 * S, 0.2 * S);
       for (const f of p.foot) {
-        if (f.first) {
+        if (f.first && !this.mute(f.id)) {
           const sh = this.type.shape(this.numeral(note(f.id)), SUP | LNUM);
           for (const r of sh.runs) pdf.run(r.face, r.size * nS, x + f.x - (sh.w + 0.22) * nS, y - r.rise * nS, r.g, r.x.map((v) => v * nS), r.t);
         }
@@ -1217,40 +1326,6 @@ export class Book {
   noteNumber(id, q) {
     if (!this.noteAt) this.noteAt = new Map([...this.story.notes.keys()].map((k, n) => [k, n]));
     return this.noteAt.has(id) ? -(1000 * (this.noteAt.get(id) + 1) + q) : 0;
-  }
-
-  /** Notes in the outer margin, each as near as can be to where it is called. */
-  beside(pdf, p, x, top, seen, note, spots) {
-    const { nS, nL, look } = this;
-    const right = (pdf.pages.length - 1) % 2 === 0;
-    const X = right ? x + this.F + look.side.gap * MM : x - look.side.gap * MM - this.noteM;
-    const groups = [];
-    for (const f of p.foot) {
-      if (f.first || !groups.length) groups.push({ at: f.first ? seen.get(f.id) ?? top + nL : top + nL, rows: [] });
-      groups[groups.length - 1].rows.push(f);
-    }
-    let y = 0;
-    for (const g of groups) y = g.y = Math.max(g.at, y ? y + 0.5 * nL : 0), (y += g.rows.length * nL);
-    // (what would run off the foot moves up)
-    let low = top + p.H + 0.3 * nL;
-    for (let k = groups.length - 1; k >= 0; k--) {
-      groups[k].y = Math.min(groups[k].y, low - groups[k].rows.length * nL);
-      low = groups[k].y - 0.5 * nL;
-    }
-    for (const g of groups) {
-      let yy = g.y;
-      for (const f of g.rows) {
-        let dx = 0;
-        if (f.first) {
-          const sh = this.type.shape(this.numeral(note(f.id)), SUP | LNUM);
-          for (const r of sh.runs) pdf.run(r.face, r.size * nS, X - (sh.w + 0.2) * nS, yy - r.rise * nS, r.g, r.x.map((v) => v * nS), r.t);
-          dx = 0;
-        }
-        const [a, b] = this.putLine(pdf, { items: f.items, ln: f.ln, size: nS, len: f.len, x: X + f.x + dx, y: yy, justify: f.justify, last: f.last, note });
-        this.noteSpot(spots, f, a, b, yy);
-        yy += nL;
-      }
-    }
   }
 
   /** The first word over the page, for the reader who turns it. */

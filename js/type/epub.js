@@ -6,7 +6,8 @@
 import { I, B, SC, SUP, SUB, WIDE } from './faces.js';
 import { unzip, parse, parseCss, Styles, one, all, walk, textOf } from './markup.js';
 import { open, quoted, tongue } from './txt.js';
-import { dropEmptyHeads, emphasised, gatherNotes, listedHeads, noEnd, noSmallPrint, noTitleTwice, oldPages, ownContents, printed, slanted, talkers } from './gather.js';
+import { asPlay, namesIn } from './plays.js';
+import { closeUp, dropEmptyHeads, emphasised, gatherNotes, listedHeads, noEnd, noSmallPrint, noTitleTwice, oldPages, ownContents, printed, slanted, talkers } from './gather.js';
 
 const BLOCK = new Set('p div section article aside header footer main blockquote h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table figure figcaption hr pre center nav form address tr td th tbody thead caption body details summary'.split(' '));
 const SKIP = new Set('head script style title meta link nav audio video iframe object input button template noscript rt rp'.split(' '));
@@ -225,7 +226,7 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
   story.greek = t.greek;
   story.han = !!t.han;
   const said = meta.lang.split(/[-_]/)[0];
-  story.lang = !said || /^(en|de|fr|it|es|la|grc|el)$/.test(said) ? t.lang : said;
+  story.lang = !said || (!t.none && /^(en|de|fr|it|es|la|grc|el)$/.test(said)) ? t.lang : said;
   const every = [...story.blocks.flatMap((b) => [b, ...(b.cap ? [{ get runs() { return b.cap; }, set runs(v) { b.cap = v; } }] : []), ...(b.rows || []).flat()]), ...[...story.notes.values()].flat()];
   const signs = text.match(/["“”„«»]/g) || [];
   const typedOut = signs.filter((c) => c === '"').length > 0.5 * signs.length || (text.match(/(?<=\p{L})'(?=\p{L})/gu) || []).length > (text.match(/(?<=\p{L})’(?=\p{L})/gu) || []).length;
@@ -235,6 +236,7 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
   }
   noSmallPrint(story);
   gatherNotes(story);
+  closeUp(story);
   slanted(story);
   oldPages(story);
   // (what a line break or an indent left at a heading's ends)
@@ -252,6 +254,8 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
   open(story);
   speakers(story);
   talkers(story);
+  namesIn(story);
+  asPlay(story);
   return story;
 }
 
@@ -879,6 +883,13 @@ function tidyUp(story) {
       if (b.depth === null) b.depth = d;
     }
   }
-  for (const b of heads) if (b.join) b.lvl = 0;
+  // (one right under another: part of a chapter's opening, or, inside a chapter, a rank below the one over it)
+  blocks.forEach((b, i) => {
+    if (b.k !== 'h' || !b.join) return;
+    let top = i - 1;
+    while (top > 0 && blocks[top].k === 'h' && blocks[top].join) top--;
+    const over = blocks[i - 1];
+    b.lvl = !blocks[top] || blocks[top].k !== 'h' || blocks[top].open ? 0 : Math.min(3, (over.lvl || 1) + (b.tag > over.tag ? 1 : 0));
+  });
   story.blocks = blocks;
 }

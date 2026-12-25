@@ -2,6 +2,7 @@
 
 import { I, B, SUP, LNUM } from './faces.js';
 import { gatherNotes, noEnd, oldPages, said } from './gather.js';
+import { asPlay, fromRows } from './plays.js';
 import { nice, open, tidy, tongue } from './txt.js';
 
 /** Told by its name, or by headings with # and something else only Markdown has. */
@@ -75,6 +76,37 @@ export function readMd(raw, name, story) {
   s = s.replace(/<!--[\s\S]*?-->/g, '');
   const t = tongue(s.replace(/https?:\S+/g, ''));
   Object.assign(story, { lang: t.lang, greek: t.greek, han: !!t.han });
+
+  // “### 45.2”, and under it one verse: a text line by line
+  if (/^verse$/i.test(about.format || '') || (s.match(/^#{2,5} (?:book )?\d+[.,:]?\d*[a-z]?\s*$/gim) || []).length > 60) {
+    const rows = [];
+    let ref = null;
+    for (const l of s.split('\n')) {
+      const h = l.match(/^#{2,5}\s+(.+?)\s*$/);
+      if (h) {
+        ref = /\d|^unknown/i.test(h[1]) && h[1].length < 28 ? h[1] : null;
+        continue;
+      }
+      const t = l.trim();
+      const who = t.match(/^\*\*(.{2,50}?)\*\*$/);
+      if (who && who[1].trim() === who[1] && /^\P{Ll}+(?:\([^()]*\))?$/u.test(who[1])) rows.push({ ref: '', t: who[1] });
+      if (who || ref === null || !t) continue;
+      // (*[crux: a word]*: the editor gave it up; it stands between daggers)
+      const crux = t.match(/^\*?\[crux:\s*(.*?)\s*\]\*?$/);
+      const last = rows[rows.length - 1];
+      if (crux && last) last.t = last.t.replace(crux[1], `†${crux[1]}†`);
+      else if (/^\*\[[^\]]*\]\*$/.test(t)) continue;
+      else rows.push({ ref, t: t.replace(/\\([\\`*_{}[\]()#+.!|<>~-])/g, '$1') });
+    }
+    const verses = rows.length > 40 && rows.filter((r) => r.t.length < 100).length > 0.4 * rows.length;
+    if (verses) {
+      const at = s.search(/^#{1,3} (?:licen[cs]e|provenance)/im);
+      if (at > 0) story.rights.push(...s.slice(at).split('\n').slice(1).map((l) => l.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#]/g, '').trim()).filter((l) => l.length > 3));
+      story.title ||= (s.match(/^# (.+)$/m) || [])[1] || name;
+      story.blocks = fromRows(rows, (t) => spans(t.replace(/([*_`])/g, '\\$1'), { has: () => false, sections: false }), story);
+      return story;
+    }
+  }
 
   // notes: [^1]: their text, and what is set in under it
   const lines = s.split('\n').map((l) => l.replace(/\t/g, (m, i) => (i < 12 && /^\s*\S+$/.test(l.slice(0, i)) ? '\t' : '    ')));

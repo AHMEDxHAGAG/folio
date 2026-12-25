@@ -5,6 +5,9 @@ import { CURIOS, lookFor, suggest } from './styles.js';
 import { prepare } from './load.js';
 import { decodeText, noText, readTxt } from './txt.js';
 import { readEpub } from './epub.js';
+import { inflate } from './faces.js';
+import { haveScenes, setScenes } from './scenes.js';
+import { isReadingFile, isTei, readReadingFile, readTei } from './tei.js';
 import { Book, plainOf } from './compose.js';
 import { Columns } from './columns.js';
 
@@ -49,11 +52,15 @@ async function storyOf(key, file, step) {
   let s = stories.get(key);
   if (!s) {
     if (!file) return null;
-    const bytes = new Uint8Array(file.bytes);
+    let bytes = new Uint8Array(file.bytes);
     // (told by what is in it, not by its name)
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await inflate(bytes);
     const zipped = bytes[0] === 0x50 && bytes[1] === 0x4b;
     if (!zipped && noText(bytes)) throw new Error('no text');
-    s = zipped ? await readEpub(bytes, { picture, step }) : readTxt(decodeText(bytes), file.name);
+    const plain = zipped ? '' : decodeText(bytes);
+    // (the plays, line by line: scenes.js)
+    if (!haveScenes() && (zipped || /[\u1f00-\u1fff]/.test(plain.slice(0, 200000)))) await text('scenes').then(setScenes, () => {});
+    s = zipped ? await readEpub(bytes, { picture, step }) : readPlain(plain, file.name);
     s.kind = zipped ? 'epub' : 'txt';
     if (!s.blocks.length) throw new Error('empty');
   }
@@ -62,6 +69,9 @@ async function storyOf(key, file, step) {
   if (stories.size > 2) stories.delete(stories.keys().next().value);
   return s;
 }
+
+/** A text, or an edition in XML or in one of The Greek Library's reading files. */
+const readPlain = (s, name) => (isTei(s) ? readTei(s, name) : isReadingFile(s) ? readReadingFile(s) : readTxt(s, name));
 
 /** What the shelf and the panel want to know about it. */
 const about = (s) => ({

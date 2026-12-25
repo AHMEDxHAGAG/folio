@@ -7,7 +7,7 @@ import { openPdf, readOutline } from './pdfdoc.js';
 import * as store from './store.js';
 import { followsWords, moveMarks } from './textmarks.js';
 
-export const isText = (f) => /\.(?:epub|txt|text|md|markdown)$/i.test(f.name) || /^(?:application\/epub\+zip|text\/(?:plain|markdown))$/i.test(f.type);
+export const isText = (f) => /\.(?:epub|txt|text|md|markdown|xml|tei|json|json\.gz)$/i.test(f.name) || /^(?:application\/(?:epub\+zip|(?:tei\+)?xml)|text\/(?:plain|markdown|xml))$/i.test(f.type);
 
 // ------------------------------------------------------------------ the typesetter
 let worker = null;

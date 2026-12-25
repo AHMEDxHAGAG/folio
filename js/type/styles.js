@@ -197,33 +197,6 @@ export const CURIOS = {
     heads: [{}, { size: 1, before: 1, after: 1 }, { size: 1, before: 1, after: 1 }],
     easy: { nospace: false },
   },
-  // Constantinople, about 900: the new small letters, joined; beginnings out in the margin; notes round the text
-  minuscule: {
-    ...base,
-    ...plainHeads,
-    suits: greek,
-    faces: { r: 'minuscule-r', spare: ['eadui-r'], roman: 'greek' },
-    page: [150, 208],
-    measure: 92,
-    depth: 162,
-    inner: 0.3,
-    size: 15,
-    lead: 1.3,
-    space: 0.2,
-    noHyphen: true,
-    hang: 0.3,
-    noteSize: 0.62,
-    side: { w: 28, gap: 6 },
-    unquoted: true,
-    numerals: 'greek',
-    ground: 'parchment',
-    paper: 'parchment',
-    ink: [0.27, 0.16, 0.09],
-    red: RED,
-    ekthesis: 1.45,
-    heads: [{}, { size: 1, before: 1, after: 1 }, { size: 1, before: 1, after: 0 }],
-    easy: { faces: { r: 'minuscule-r', spare: ['eadui-r'], roman: 'greek', plain: true }, space: 0.3 },
-  },
   // Canterbury, about 1020: round letters written slowly, titles in red
   eadui: {
     ...base,
@@ -369,7 +342,7 @@ export const CURIOS = {
     ...base,
     ...plainHeads,
     suits: german,
-    faces: { r: 'kurrent-r', spare: ['school-r'] },
+    faces: { r: 'kurrent-r', spare: ['fell-i'] },
     noCaps: true,
     lowQuotes: true,
     page: [142, 214],
@@ -390,32 +363,6 @@ export const CURIOS = {
     opening: { title: { size: 1.22, after: 1 } },
     heads: [{}, { size: 1.05, before: 1, after: 0, left: 1 }, { size: 1, before: 1, after: 0, left: 1 }],
     easy: { faces: { r: 'fell-i' }, size: 13.4, lead: 1.55, longs: false },
-  },
-  // a school exercise book of the 1920s: Sütterlin's letters between four lines
-  school: {
-    ...base,
-    ...plainHeads,
-    suits: german,
-    faces: { r: 'school-r', spare: ['kurrent-r'] },
-    noCaps: true,
-    lowQuotes: true,
-    page: [150, 208],
-    measure: 114,
-    depth: 170,
-    inner: 0.62,
-    size: 19,
-    lead: 1.12,
-    space: 0.36,
-    justify: false,
-    hand: true,
-    under: true,
-    longs: true,
-    notes: 'end',
-    ground: 'school',
-    ink: [0.1, 0.13, 0.36],
-    opening: { title: { size: 1, after: 1 } },
-    heads: [{}, { size: 1, before: 1, after: 0 }, { size: 1, before: 1, after: 0, left: 1 }],
-    easy: { faces: { r: 'fell-i' }, size: 14, lead: 1.52, longs: false },
   },
   // Berlin, 1928: no serifs, nothing in the middle, heavy bars
   neue: {
@@ -485,6 +432,7 @@ export const CURIOS = {
 const DATED = /\b(?:jan|jän|feb|mar|mär|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz])[a-zä]*\b|^\W*(?:den|am|the)?\s*\d{1,2}\.\s*\d{1,2}\./i;
 /** Which style becomes a text best, by itself: never a curiosity. */
 export function suggest(story) {
+  if (!story.blocks) return 'novel'; // (only its language is known: a book in a style there is no longer, js/ui-type.js)
   const b = story.blocks;
   const said = (x) => (x.runs || []).map((r) => r.t || '').join('');
   const heads = b.filter((x) => x.k === 'h' && !x.join);
@@ -497,6 +445,8 @@ export function suggest(story) {
   const per = (n) => (10000 * n) / (words + 1); // in ten thousand words
   // (a play whose lines were set as tables)
   if (tables > 100 && tables > 0.4 * plain.length) return 'classic';
+  // (a play or a poem: verse wants a page of its own kind)
+  if (story.play || plain.filter((x) => x.cls === 'verse').length > 0.6 * plain.length) return plain.filter((x) => x.cls === 'verse').length > 0.3 * plain.length ? 'classic' : 'novel';
   if ((tables > 5 && per(tables) > 3) || (notes > 60 && per(notes) > 30)) return 'study';
   if (talk > 0.3) return 'novel';
   // (letters, a diary)
@@ -540,12 +490,12 @@ export function lookFor(choice, story) {
   look.size *= s;
   // (a larger letter wants a little less between its lines)
   look.lead *= l * (s > 1 ? 1 - (s - 1) * 0.14 : 1);
-  look.measure = Math.min(look.measure * (w * (s > 1.1 && w >= 1 ? 1.04 : 1)), look.page[0] - (look.side ? look.side.w + look.side.gap + 16 : 16));
+  look.measure = Math.min(look.measure * (w * (s > 1.1 && w >= 1 ? 1.04 : 1)), look.page[0] - 16);
   look.depth = Math.min(look.depth * (w > 1 ? 1.03 : w < 1 ? 0.95 : 1), look.page[1] - look.top - 18);
   if (choice.even !== undefined && !look.fixed && !look.hand) look.justify = choice.even;
   if (choice.spaced !== undefined && STYLES[id]) (look.apart = choice.spaced ? look.apart || 0.5 : 0), (look.indent = choice.spaced ? 0 : look.indent || 1.2);
   if (look.apart && look.indent && STYLES[id]) look.indent = 0;
-  if (choice.endnotes !== undefined && !look.side && look.notes !== 'end') look.notes = choice.endnotes ? 'end' : 'foot';
+  if (choice.endnotes !== undefined && look.notes !== 'end') look.notes = choice.endnotes ? 'end' : 'foot';
   if (choice.head === false) look.head = look.head === 'none' ? 'none' : 'folio';
   if (choice.hyphens !== undefined && !look.fixed && !look.nospace) look.hyphens = choice.hyphens;
   if (story.han) {

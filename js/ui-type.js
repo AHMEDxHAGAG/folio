@@ -17,14 +17,12 @@ const NAMES = {
   study: 'Study',
   antique: 'Antique',
   roll: ['Papyrus roll', 'c. 100'],
-  minuscule: ['Minuscule', 'c. 900'],
   eadui: ['English scribe', 'c. 1020'],
   gutenberg: ['Gutenberg', '1455'],
   alcala: ['Alcalá', '1514'],
   oxford: ['Oxford', '1670'],
   fraktur: ['Fraktur', 'c. 1900'],
   kurrent: ['Kurrent letter', 'c. 1850'],
-  school: ['School book', 'c. 1920'],
   neue: ['New Typography', '1928'],
   typescript: ['Typescript', 'c. 1950'],
   song: ['Song print', 'c. 1100'],
@@ -114,7 +112,7 @@ export class TypeUI {
     choose(body, 'style', style);
     choose(body, 'face', look.type);
     body.querySelectorAll('[data-pane="now"] #ty-faces').forEach((s) => (s.hidden = old || look.han));
-    $('ty-easy').hidden = !old || !CURIOS[style].easy;
+    $('ty-easy').hidden = !old || !CURIOS[style]?.easy; // (a style there is no longer has none)
     $('ty-easy').lastElementChild.setAttribute('aria-checked', String(!!t.choice.easy));
     body.querySelectorAll('#ty-steps input').forEach((f) => {
       f.value = t.choice[f.dataset.k] ?? START[f.dataset.k];

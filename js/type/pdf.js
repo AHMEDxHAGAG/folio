@@ -2,7 +2,15 @@
 // used, and says what every sort stands for, so the book can be searched, marked and copied like any other.
 
 const enc = new TextEncoder();
+/** How many numbers were none so far (for the tests: there must be no such). */
+export const lostNumbers = () => n2.lost || 0;
 const n2 = (v) => {
+  // (one number that is none would spoil all the rest of its page: better one thing out of place, and said aloud)
+  if (!Number.isFinite(v)) {
+    if (!n2.lost) console.error('pdf: a number is missing', new Error().stack);
+    n2.lost = (n2.lost || 0) + 1;
+    return '0';
+  }
   const r = Math.round(v * 100) / 100;
   return String(Object.is(r, -0) ? 0 : r);
 };

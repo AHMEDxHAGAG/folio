@@ -49,6 +49,17 @@ function closes(t, from, d) {
  * may come again in every chapter, so each note belongs to the last call before it that has none yet, or, if they are all
  * gathered at the end, to the calls in their order.
  */
+/** Spaces that no line may be broken at: before “!” and “?” in French; three points with spaces between them are one sign. */
+export function closeUp(story) {
+  const fr = /^fr/.test(story.lang || '');
+  const every = [...story.blocks, ...[...story.notes.values()].flat()].flatMap((b) => [b.runs, b.cap, ...(b.rows || []).flat().map((c) => c.runs)]).filter(Boolean);
+  for (const runs of every) for (const r of runs) {
+    if (!r.t) continue;
+    if (/\. \. ?\./.test(r.t)) r.t = r.t.replace(/\s?\. \. ?\.(?! ?\.)/g, '…');
+    if (fr) r.t = r.t.replace(/(?<=\S)[ \u00a0]+(?=[!?;»])/g, '\u202f').replace(/(?<=\S) (?=:(?:\s|$))/g, '\u00a0').replace(/«[ \u00a0]+/g, '«\u202f');
+  }
+}
+
 export function gatherNotes(story) {
   const { blocks } = story;
   const bodies = []; // { id, from, to (blocks), notes: [block] }
@@ -84,6 +95,22 @@ export function gatherNotes(story) {
   // “* Man hört …” under the paragraph in which a word has a star
   const STAR = /^(\*{1,4}|[†‡])\)?\s*(?=[\p{Lu}„“"‘«_\d])/u;
   const starred = new Map();
+  // “f(1) Philocles, a tragic poet, …” under the paragraph with “(1)”
+  const F = /^f?\((\d{1,3})\)\s+(?=\S)/;
+  const under = blocks.filter((b) => isRuns(b) && F.test(said(b)));
+  if (under.length > 5 && under.filter((b) => said(b)[0] === 'f').length > 0.8 * under.length) blocks.forEach((b, i) => {
+    const m = isRuns(b) && !inBody.has(i) && said(b).match(F);
+    if (!m) return;
+    for (let k = i - 1; k >= 0 && k > i - 16; k--) {
+      if (!blocks[k].runs || inBody.has(k)) continue;
+      const at = said(blocks[k]).lastIndexOf(`(${m[1]})`);
+      if (at < 0 || starred.has(k + '|' + m[1])) continue;
+      starred.set(k + '|' + m[1], 1);
+      inBody.add(i);
+      direct.push({ x: { i, to: i, blocks: [{ ...b, runs: trimmed(part(b.runs, m[0].length)) }] }, c: { i: k, at, len: m[1].length + 2 } });
+      break;
+    }
+  });
   blocks.forEach((b, i) => {
     if (!isRuns(b) || inBody.has(i)) return;
     const m = said(b).match(STAR);
@@ -440,9 +467,14 @@ export function talkers(story) {
   if (story.han || blocks.some((b) => b.speaker)) return;
   const NAME = /^\p{Lu}[\p{Lu}\p{M} .,’'&()-]{1,40}[.:]?$/u;
   const count = new Map();
+  const acts = new Map();
   const head = (b) => {
     if ((b.k !== 'p' && b.k !== 'h') || !b.runs || b.toc) return '';
     const l = lines(b);
+    // (“CYRANO (à part):”)
+    const act = l.length ? l[0].match(/^(.*?[^\s])\s*((?:\([^()]{1,160}\)|\[[^[\]]{1,160}\]))\s*[.:]?$/) : null;
+    if (act && /\p{Ll}/u.test(act[2])) l[0] = act[1];
+    acts.set(b, act && /\p{Ll}/u.test(act[2]) ? act[2] : '');
     return l.length && l[0].length < 42 && NAME.test(l[0]) && /\p{Lu}{2}/u.test(l[0]) && !/^(?:ACT|SCENE|CHAPTER|BOOK|PART|THE END|[IVXLC]+)\b\.?/.test(l[0]) && (l.length > 1 || b.cls === 'verse' || b.k === 'h' || b.align === 'center') ? l[0].replace(/[.:]$/, '') : '';
   };
   for (const b of blocks) {
@@ -456,13 +488,15 @@ export function talkers(story) {
   story.blocks = blocks.flatMap((b) => {
     const n = head(b);
     if (!n || !count.has(n)) return [b];
-    const who = { k: 'h', speaker: 1, lvl: 1, open: false, runs: [{ t: n, s: 0 }] };
+    const who = { k: 'h', speaker: 1, lvl: 1, open: false, runs: [{ t: n + (acts.get(b) ? '\u0002' + acts.get(b) : ''), s: 0 }] };
     const cut = b.runs.findIndex((r) => r.br);
     const rest = cut >= 0 ? b.runs.slice(cut + 1) : [];
     if (!rest.some((r) => (r.t || '').trim())) return [who];
     // (one line of a play in verse is a verse)
     const parts = [[]];
     for (const r of rest) r.br ? parts.push([]) : parts[parts.length - 1].push(r);
+    for (const p of parts) if (p[0] && p[0].t !== undefined) p[0] = { ...p[0], t: p[0].t.trimStart() };
+    for (let q = parts.length; q--; ) if (parts.length > 1 && !parts[q].some((r) => r.n || r.im || (r.t || '').trim())) parts.splice(q, 1);
     if (parts.length > 1 || (mostly && said({ runs: rest }).length < 62)) return [who, ...parts.map((runs) => ({ k: 'p', cls: 'verse', in: 0, runs }))];
     return [who, { ...b, k: 'p', runs: rest }];
   });
