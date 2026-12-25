@@ -217,6 +217,17 @@ export class Book {
         word = '';
         continue;
       }
+      // (where this stands in the edition it is quoted by: in the margin, beside the line; see margin())
+      if (run.sec === 1 && run.s & SUP) {
+        if (spaceNext && out.length && !out[out.length - 1].s) space(false), (spaceNext = false), (word = '');
+        out.push({ w: 0, margin: run.t, at, hr: 0 });
+        at += run.t.length;
+        continue;
+      }
+      if (run.sec === 1 && run.t === '\u2009') {
+        at += 1;
+        continue;
+      }
       const parts = (run.sec && look.unquoted ? '\u2060'.repeat(run.t.length) : this.dress(run.t, run.l)).split(/([ \t\n\r]+)/);
       for (const part of parts) {
         if (!part) continue;
@@ -582,9 +593,14 @@ export class Book {
       if (b.cls === 'strophe' && prev && prev.k !== 'h' && !apart) r.push({ gap: 1, i });
       // (names over what is said, where there is no room for them beside it)
       const over = b.who && b.who !== '—' && b.cls && this.scene().above;
+      let led = null;
       if (over) {
         if (prev && prev.k !== 'h' && !apart) r.push({ gap: 1, i });
-        r.push({ i, name: b.first || !b.sig ? b.who : b.sig, keep: 1 });
+        // (“FAUST allein.”: what he does while he speaks stands after his name, if there is room)
+        const name = b.first || !b.sig ? b.who : b.sig;
+        const wide = ((l) => l.w * l.size)(this.whoLine(name)) + 0.5 * this.S;
+        if (b.cls === 'stage' && set.ls.length === 1 && wide + this.scene().left + this.type.width(plainOf(b.runs), I) * set.m.size < this.M) led = { led: name, by: wide };
+        else r.push({ i, name, keep: 1 });
       }
       // (his full name, once, or one too long for the column: over his words, from the edge of the names on)
       const long = (n) => ((l) => l.w * l.size)(this.whoLine(n)) > this.scene().left - 0.3 * this.S;
@@ -593,7 +609,7 @@ export class Book {
       set.ls.forEach((ln, k) => {
         const notes = [];
         for (let q = ln.a; q <= ln.b; q++) if (set.items[q].note && !this.fixed.has(set.items[q].note)) notes.push(set.items[q].note);
-        r.push({ i, k, n: set.ls.length, set, notes: notes.length ? notes : null, ...(!k && b.who && !enter && this.scene().beside && { who: b.sig || b.who }), ...(b.cls === 'strophe' && { keep: 1 }) });
+        r.push({ i, k, n: set.ls.length, set, notes: notes.length ? notes : null, ...(!k && b.who && !enter && this.scene().beside && { who: b.sig || b.who }), ...(led && { ...led, keep: 1 }), ...(b.cls === 'strophe' && { keep: 1 }) });
       });
     } else if (b.k === 'h') {
       const hs = this.heading(b, i);
@@ -1037,7 +1053,7 @@ export class Book {
         Sp += it.w;
         Y += it.y;
         Z += it.z;
-      } else if (it.mute) continue;
+      } else if (it.mute || it.margin) continue;
       else if (it.note) {
         const sh = type.shape(this.numeral(note ? note(it.note) : 1), SUP | LNUM);
         parts.push({ sh, w: sh.w + 0.03, dx: 0.02 });
@@ -1238,6 +1254,7 @@ export class Book {
     const spots = [];
     const red = (yes) => look.red && pdf.ink(yes ? look.red : look.ink);
     let line = 0;
+    const edge = new Map(); // (y → the numbers in the margin there)
     const base = top + 0.74 * S + (L - S) * 0.2;
     for (const r of p.rows) {
       const y = base + line * L;
@@ -1245,7 +1262,8 @@ export class Book {
         const { m, items, cap, widthOf } = r.set;
         const ln = r.set.ls[r.k];
         const capHere = cap && r.k < cap.lines;
-        const X = x + m.left + (capHere ? cap.w : r.k ? m.hang : m.first);
+        const X = x + m.left + (capHere ? cap.w : r.k ? m.hang : m.first) + (r.by || 0);
+        if (r.led) this.putWho(pdf, r.led, x + this.scene().left, 0, y);
         if (cap && r.k === 0) {
           const g = this.type.shape(cap.t, INIT);
           const yy = y + (cap.lines - 1) * L;
@@ -1264,6 +1282,7 @@ export class Book {
         }
         // (his name first, also in what is read out of the page: a word may go on in the next line)
         if (r.who) this.putWho(pdf, r.who, x, m.left, y);
+        for (let q = ln.a; q <= ln.b; q++) if (items[q].margin) edge.set(y, [...(edge.get(y) || []), items[q].margin]);
         const [a, b] = this.putLine(pdf, { items, ln, size: m.size, len: widthOf(r.k), x: X, y, justify: m.justify, last: r.k === r.n - 1 || items[ln.b].p === FORCED, center: m.center, end: m.end, note });
         spots.push([r.i, items[ln.a] && items[ln.a].at !== undefined ? items[ln.a].at : 0, a, b, y]);
         // the count of the lines, beside the verse
@@ -1295,6 +1314,7 @@ export class Book {
       }
       line += r.tall || 1;
     }
+    this.margin(pdf, edge, x);
     if (p.foot.length) {
       const { nS, nL } = this;
       const bottom = top + p.H;
@@ -1316,6 +1336,26 @@ export class Book {
       }
     }
     return spots;
+  }
+
+  /**
+   * The numbers an edition is quoted by, in the outer margin: small, each beside its line (two of them in one line one after the
+   * other). They are written when the page's lines are all there, so that nothing stands between two of them.
+   */
+  margin(pdf, edge, x) {
+    if (!edge.size) return;
+    const { S, look } = this;
+    const right = (pdf.pages.length - 1) % 2 === 0;
+    const all = this.F;
+    // (in a page of two columns: beside each)
+    const left = this.cols > 1 ? x < this.leftOf(pdf.pages.length - 1) + 1 : !right;
+    const X = left ? x - 0.8 * S : (this.cols > 1 ? x + this.M : x + all) + 0.8 * S;
+    if (look.margin) pdf.ink(look.margin);
+    for (const [y, list] of edge) {
+      const t = [...new Set(list)].join(' ');
+      this.putWords(pdf, this.one(look.numerals === 'greek' && /^\d+$/.test(t) ? this.numeral(+t) : t, LNUM, S * 0.68), X, y - 0.06 * S, left ? 'r' : 'l');
+    }
+    if (look.margin) pdf.ink(look.ink);
   }
 
   /** Where a line of a note went (a note has a number of its own among the blocks: worker.js, mapOf). */

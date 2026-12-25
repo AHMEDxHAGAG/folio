@@ -5,8 +5,10 @@
 
 import { I, B, SC, SUP, SUB, WIDE } from './faces.js';
 import { unzip, parse, parseCss, Styles, one, all, walk, textOf } from './markup.js';
-import { open, quoted, tongue } from './txt.js';
-import { asPlay, namesIn } from './plays.js';
+import { free, open, quoted, tongue, declared, NAMES } from './txt.js';
+import { asPlay, asStage, namesIn } from './plays.js';
+import { counted } from './prose.js';
+import { fromLibrary, libraryOf } from './tei.js';
 import { closeUp, dropEmptyHeads, emphasised, gatherNotes, listedHeads, noEnd, noSmallPrint, noTitleTwice, oldPages, ownContents, printed, slanted, talkers } from './gather.js';
 
 const BLOCK = new Set('p div section article aside header footer main blockquote h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table figure figcaption hr pre center nav form address tr td th tbody thead caption body details summary'.split(' '));
@@ -155,6 +157,13 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
     docs.push(d);
   }
 
+  // (made by The Greek Library from a file of its own: read as that)
+  const own = libraryOf(docs.filter((d) => !d.nav));
+  if (own) {
+    const s = fromLibrary(own);
+    return { ...story, ...s, title: s.title || story.title, author: s.author || story.author, year: story.year || s.year, others: story.others.length ? story.others : s.others };
+  }
+
   // its contents: { title, depth, node }
   const toc = await contents(zip, opf, opfAt, items, docs, ids);
   const starts = new Map();
@@ -172,6 +181,7 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
 
   const taken = findNotes(docs, ids, starts);
   const cut = new Cutter(story, starts, taken, ids);
+  cut.typed = typedWidth(docs.filter((d) => d.read && !d.nav));
   let k = 0;
   for (const d of docs) {
     if (!d.read || d.nav) continue;
@@ -226,7 +236,9 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
   story.greek = t.greek;
   story.han = !!t.han;
   const said = meta.lang.split(/[-_]/)[0];
-  story.lang = !said || (!t.none && /^(en|de|fr|it|es|la|grc|el)$/.test(said)) ? t.lang : said;
+  const code = { nb: 'no', nn: 'no', gre: 'el', eng: 'en', ger: 'de', deu: 'de', fre: 'fr', fra: 'fr' }[said] || said;
+  const by = Object.entries(NAMES).find(([, l]) => l === code);
+  story.lang = !said ? t.lang : t.none ? code : by ? declared(by[0], t.lang) : /^(?:grc|el|zh)$/.test(code) ? t.lang : code;
   const every = [...story.blocks.flatMap((b) => [b, ...(b.cap ? [{ get runs() { return b.cap; }, set runs(v) { b.cap = v; } }] : []), ...(b.rows || []).flat()]), ...[...story.notes.values()].flat()];
   const signs = text.match(/["“”„«»]/g) || [];
   const typedOut = signs.filter((c) => c === '"').length > 0.5 * signs.length || (text.match(/(?<=\p{L})'(?=\p{L})/gu) || []).length > (text.match(/(?<=\p{L})’(?=\p{L})/gu) || []).length;
@@ -252,11 +264,45 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
   ownContents(story);
   noEnd(story);
   open(story);
+  labelledSpeakers(story);
   speakers(story);
   talkers(story);
   namesIn(story);
   asPlay(story);
+  counted(story.blocks);
   return story;
+}
+
+/** What a play's paragraphs are called in the file itself: class="speaker", class="stage" … → 'who' | 'act' | 'on' | ''. */
+const ACTS = /(?:^|[\s_-])(?:sd|sd-?(?:center|right|setting|left|long|block)|stage(?:-?dir(?:ection)?s?)?|direction|dirlong(?:ind)?|didascalie|regie(?:anweisung)?|stagedir)\d?(?=$|[\s_-])/;
+const PART_OF = (n) => {
+  const one = n.kids.filter((k) => k.tag || (k.t || '').trim());
+  const c = `${n.a.class || ''} ${n.a['epub:type'] || ''} ${one.length === 1 && one[0].tag === 'span' ? one[0].a.class || '' : ''}`.toLowerCase();
+  if (/(?:^|[\s_-])(?:speaker|speakers?name|speech-?prefix|spkr|sprecher|locuteur|personnage|dramatis-?name|rolename|character(?:-?name)?)\d?(?=$|[\s_-])/.test(c)) return 'who';
+  if (ACTS.test(c)) return 'act';
+  if (/(?:^|[\s_-])(?:entrance|entree|auftritt|enter)\d?(?=$|[\s_-])/.test(c)) return 'on';
+  return '';
+};
+/** A play that says so itself, paragraph by paragraph: its word goes before any guess. */
+function labelledSpeakers(story) {
+  const { blocks } = story;
+  const text = (b) => b.runs.map((r) => (r.br ? ' ' : r.t || '')).join('').replace(/\s+/g, ' ').trim();
+  for (const b of blocks) if (b.doing && text(b).endsWith(b.doing)) {
+    b.runs = [{ t: text(b).slice(0, -b.doing.length).replace(/[\s,.:]+$/, ''), s: 0 }, ...b.runs.filter((r) => r.n)];
+    b.act = b.doing;
+  }
+  const who = blocks.filter((b) => b.part === 'who' && b.runs && text(b) && text(b).length < 60);
+  if (who.length < 6 || who.length < 0.8 * blocks.filter((b) => b.part === 'who').length) return;
+  const known = new Set(who.map((b) => flat(text(b))));
+  const quiet = (runs) => runs.map((r) => (r.t !== undefined ? { ...r, s: (r.s || 0) & ~(I | B | SC) } : r));
+  story.blocks = blocks.map((b) => {
+    if (!b.runs || !b.part) return b;
+    if (b.part === 'who') return known.has(flat(text(b))) ? { k: 'h', speaker: 1, lvl: 1, open: false, runs: [...quiet(b.runs).filter((r) => !r.br && !r.n), ...(b.act ? [{ t: '\u0002' + b.act, s: 0 }] : []), ...b.runs.filter((r) => r.n)] } : b;
+    // (“Faust allein.”: he speaks; “Faust. Mephistopheles.”: they come on)
+    const m = b.part === 'on' && b.who1 && known.has(flat(b.who1)) && text(b).startsWith(b.who1) ? text(b).slice(b.who1.length).replace(/^[.,:\s]+/, '') : null;
+    if (m !== null && m.length < 70) return { k: 'h', speaker: 1, lvl: 1, open: false, runs: [{ t: b.who1.replace(/[.,:]+$/, '') + (m ? '\u0002' + m : ''), s: 0 }] };
+    return { k: 'p', cls: 'stage', runs: asStage(b.runs.map((r) => (r.br ? { t: ' ', s: 0 } : r))) };
+  });
 }
 
 /** A play: names that stand over speech after speech are who speaks, not chapters. */
@@ -465,6 +511,46 @@ function findNotes(docs, ids, starts) {
     }
   }
   return { refs, notes, nodes, marks };
+}
+
+const median = (a) => (a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0);
+const NAMED_ALONE = /^\p{Lu}[\p{L}\p{M}'’ ]{1,30}[.:]?$/u;
+/** The lines of an element that breaks them itself. */
+function brokenLines(n) {
+  const out = [''];
+  const walk = (m) => {
+    for (const k of m.kids || []) {
+      if (!k.tag) out[out.length - 1] += (typeof k === 'string' ? k : k.text || k.t || '').replace(/\s+/g, ' ');
+      else if (k.tag === 'br') out.push('');
+      else walk(k);
+    }
+  };
+  walk(n);
+  return out.map((l) => l.trim()).filter(Boolean);
+}
+/** Is this prose, broken where the typist's line was full? How wide it was, and whether words are cut at the line's end; or null. (Books made by a machine from a typed text.) */
+function typedWidth(docs) {
+  const wide = [];
+  let lines = 0;
+  let all = 0;
+  let cut = 0;
+  const look = (n) => {
+    if ((n.kids || []).filter((k) => k.tag === 'br').length > 3) {
+      const ls = brokenLines(n);
+      if (NAMED_ALONE.test(ls[0])) ls.shift();
+      if (ls.length > 3) {
+        all += ls.length;
+        const w = Math.max(...ls.map((l) => l.length));
+        const caps = ls.slice(1).filter((l) => /^[„“"‘'(\[_—-]*\p{Lu}/u.test(l)).length / (ls.length - 1);
+        const cuts = ls.filter((l, k) => k + 1 < ls.length && /\p{Ll}-$/u.test(l) && /^\p{Ll}/u.test(ls[k + 1])).length; // (a verse cuts no word in two)
+        if (cuts > 2 && cuts > 0.03 * ls.length) cut += ls.length;
+        if (w > 48 && w < 90 && (free(ls, w - 1) < 0.21 || cuts > 0.03 * ls.length) && caps < 0.5) (wide.push(w), (lines += ls.length));
+      }
+    }
+    for (const k of n.kids || []) if (k.tag) look(k);
+  };
+  for (const d of docs) look(d.body);
+  return lines > 40 && lines > 0.4 * all ? { w: median(wide), cut: cut > 0.5 * lines } : null;
 }
 
 class Cutter {
@@ -746,6 +832,14 @@ class Cutter {
       } else this.waited = true;
     }
     const verse = c.cls === 'verse';
+    const part = this.inNote ? '' : PART_OF(n);
+    if (part) {
+      const own = part === 'on' ? all(n, 'span').filter((k) => /person|name|speaker|char/i.test(k.a.class || '')) : [];
+      // (“Altmayer <span class="sd">leise.</span>”: his name, and how he says it)
+      const doing = part === 'who' ? all(n, 'span').concat(all(n, 'i'), all(n, 'em')).filter((k) => ACTS.test((k.a.class || '').toLowerCase())).map((k) => textOf(k).replace(/\s+/g, ' ').trim()).filter(Boolean) : [];
+      this.push({ k: 'p', runs, part, ...(own.length === 1 && { who1: textOf(own[0]).trim() }), ...(doing.length && { doing: doing.join(' ') }) });
+      return;
+    }
     const lines = [];
     let line = [];
     for (const r of runs) {
@@ -756,15 +850,37 @@ class Cutter {
     }
     lines.push(line);
     const many = lines.filter((l) => l.some((r) => r.t && r.t.trim()));
+    if (this.typed && many.length > 1) {
+      const ls = many.map((l) => l.map((r) => r.t || '').join('').trim());
+      // (the name of who speaks may stand in the first)
+      const solo = NAMED_ALONE.test(ls[0]);
+      const rest = ls.slice(solo ? 1 : 0);
+      const caps = rest.slice(1).filter((l) => /^[„“"‘'(\[_—-]*\p{Lu}/u.test(l)).length;
+      if (rest.length < 2 || ((this.typed.cut || free(rest, this.typed.w - 3) < 0.4) && caps < 0.7 * (rest.length - 1))) {
+        // (words cut at the line's end are whole again)
+        const one = (ls) => ls.flatMap((l, k) => {
+          const last = k && [...ls[k - 1]].reverse().find((r) => r.t);
+          if (l[0].t) l[0].t = l[0].t.trimStart();
+          if (last && /\p{Ll}-\s*$/u.test(last.t) && /^\p{Ll}/u.test(l[0].t || '')) return (last.t = last.t.replace(/-\s*$/, '')), l;
+          return k ? [{ t: ' ', s: 0 }, ...l] : l;
+        });
+        const as = { k: 'p', ...(c.cls && !verse && { cls: c.cls }), ...(c.in && { in: c.in }) };
+        if (solo) this.push({ k: 'p', runs: many[0] });
+        this.push({ ...as, runs: one(many.slice(solo ? 1 : 0)) });
+        return;
+      }
+    }
     // lines ended on purpose, again and again: verse, whatever it is called
     const short = many.length > 2 && many.every((l) => l.map((r) => r.t || '').join('').length < 72);
     if (verse || (short && !c.align)) {
       const by = /\bi(\d{1,2})\b|indent(\d)/i.exec(n.a.class || '');
-      const inset = by ? Math.min(4, Math.round(+(by[1] || by[2]) / 2)) : Math.min(4, Math.round((em(css['margin-left']) + em(css['text-indent'])) / 1.5));
-      many.forEach((l) => {
+      const inset = by ? Math.min(4, Math.round(+(by[1] || by[2]) / 2)) : Math.min(4, Math.round((em(css['margin-left']) + (many.length > 1 ? Math.min(0, em(css['text-indent'])) : em(css['text-indent']))) / 1.5));
+      // (only its first line is set in: so a stanza begins)
+      const first = !by && many.length > 1 && em(css['text-indent']) > 0.4 ? 1 : 0;
+      many.forEach((l, k) => {
         const lead = (l[0].t || '').match(/^\s*/)[0].length;
         if (l[0].t) l[0].t = l[0].t.trimStart();
-        this.push({ k: 'p', cls: 'verse', in: Math.max(0, inset || (lead > 2 ? 1 : 0)), runs: l });
+        this.push({ k: 'p', cls: 'verse', in: Math.max(0, inset || (lead > 2 ? 1 : 0)) + (k ? 0 : first), runs: l });
       });
       return;
     }

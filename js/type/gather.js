@@ -219,13 +219,33 @@ export function dropEmptyHeads(story) {
 
 /** [217], [218] … running on through a text: the pages of the edition it was taken from. */
 export function oldPages(story) {
+  // (“« 63 »”, as a heading between two paragraphs)
+  const ALONE = /^\s*[«[({|–—-]\s*(?:p(?:age|\.)?\s*)?(\d{1,4})\s*[»\])}|–—-]\s*$/i;
+  const lone = story.blocks.filter((b) => b.runs && (b.k === 'h' || b.k === 'p') && ALONE.test(said(b)));
+  const no = (b) => +said(b).match(ALONE)[1];
+  if (lone.length > 7 && lone.filter((b, i) => i && no(b) > no(lone[i - 1]) && no(b) - no(lone[i - 1]) < 4).length > 0.8 * (lone.length - 1)) {
+    let wait = null;
+    const gone = new Set(lone);
+    story.blocks = story.blocks.filter((b) => {
+      if (gone.has(b)) return (wait = String(no(b))), false;
+      if (wait && b.k === 'p' && b.runs && b.runs.some((r) => r.t)) (b.runs = [{ t: wait, s: SUP | LNUM, sec: 1 }, { t: '\u2009', s: 0, sec: 1 }, ...b.runs]), (wait = null);
+      return true;
+    });
+  }
   const seen = [];
   const re = /\[(\d{1,4})\]/g;
   for (const b of story.blocks) if (b.k === 'p' && b.runs) for (const m of said(b).matchAll(re)) seen.push(+m[1]);
-  if (seen.length < 8) return;
+  // (every fifth line of a printed page or chapter, counted anew in each: [5] … [10] … [5])
+  const fives = seen.length >= (story.eul ? 1 : 8) && seen.filter((n) => n % 5 === 0).length > 0.97 * seen.length;
+  if (seen.length < 8 && !fives) return;
   let up = 0;
   for (let i = 1; i < seen.length; i++) if (seen[i] - seen[i - 1] >= 0 && seen[i] - seen[i - 1] <= 3) up++;
-  if (up < 0.8 * (seen.length - 1)) return;
+  if (!fives && up < 0.8 * (seen.length - 1)) return;
+  // (it has its sections already: two kinds of numbers side by side say nothing)
+  if (fives && story.blocks.filter((b) => b.runs && b.runs.some((r) => r.sec === 1 && r.t.trim())).length > 3) {
+    for (const b of story.blocks) if (b.runs) for (const r of b.runs) if (r.t && !r.sec) r.t = r.t.replace(/ ?\[\d*[05]\](?= )|\[\d*[05]\] ?/g, '');
+    return;
+  }
   let last = -1;
   for (const b of story.blocks) {
     if (b.k !== 'p' || !b.runs || !/\[\d{1,4}\]/.test(said(b))) continue;
@@ -443,6 +463,12 @@ export function ownContents(story) {
       const k = flat(t.replace(/[\s.]*[\divxlc]+\s*$/, ''));
       return !k || heads.has(k) || heads.has(flat(t)) || [...heads].some((h) => h.length > 4 && (h.startsWith(k.slice(0, 24)) || (k.length > 8 && h.includes(k)) || k.includes(h)));
     };
+    // (the list was dropped already, or stands in one paragraph)
+    const names = [...heads].filter((h) => h.length > 4 && !CONTENTS.test(h) && flat(rows.join(' ')).includes(h)).length;
+    if (!rows.join('').trim() || (rows.length < 3 && rows.join('').length < 9000 && names > 0 && flat(rows.join(' ')).length < 1.6 * [...heads].filter((h) => flat(rows.join(' ')).includes(h)).join('').length + 20)) {
+      blocks.splice(i, e - i);
+      return;
+    }
     if (rows.length > 1 && rows.filter(like).length >= 0.6 * rows.length && rows.join('').length < 9000) blocks.splice(i, e - i);
     return;
   }
@@ -451,12 +477,24 @@ export function ownContents(story) {
 /** The title once more, “by …”, over the first chapter: that is on the title page. */
 export function noTitleTwice(story) {
   const { blocks } = story;
+  // (“PERSONS OF THE DIALOGUE: Socrates, Phaedrus.”, all of it set as a heading: a list, no chapter)
+  blocks.forEach((b, i) => {
+    const m = b.k === 'h' && b.runs && said(b).trim().match(/^((?:τα )?προσωπα(?: του (?:διαλογου|δραματος))?|persons of the dialogue|dramatis person(?:ae|æ)|personen(?: des dialogs)?|personnages)\s*[:.]?\s+(\S.*)$/iu);
+    if (m) blocks[i] = { k: 'p', cls: 'small', align: 'center', gap: true, runs: [{ t: m[1] + ': ' + m[2].replace(/^[-–—,]\s*/, ''), s: 0 }] };
+  });
   const [t, s, a] = [story.title, story.subtitle || '', story.author || ''].map(flat);
-  const known = (k) => !k || [t, s, a, t + s, 'by' + a, t + 'by' + a, t + s + 'by' + a, 'von' + a, 'par' + a, 'di' + a].includes(k) || (k.length > 5 && t.length > 5 && (t.startsWith(k) || k.startsWith(t)) && Math.abs(k.length - t.length) < 40);
+  const known = (k) => !k || /^(?:by|von|par|di|de|door|af)$/.test(k) || [t, s, a, t + s, 'by' + a, t + 'by' + a, t + s + 'by' + a, 'von' + a, 'par' + a, 'di' + a].includes(k) || (k.length > 5 && t.length > 5 && (t.startsWith(k) || k.startsWith(t)) && Math.abs(k.length - t.length) < 40);
   let i = 0;
   // (“The Tragedy of Hamlet, Prince of Denmark”, and nothing under it but who wrote it: Folio's own title page says so)
   const first = blocks[0] && blocks[0].k === 'h' ? flat(said(blocks[0])) : '';
   if (first && t.length > 3 && first.includes(t) && first.length < t.length + 60 && blocks[1] && blocks[1].k === 'h' && (blocks[2] || {}).k === 'h' && known(flat(said(blocks[1])))) blocks.splice(0, 1);
+  // (“Translated by Benjamin Jowett”, on a line of its own: that belongs on the title page too)
+  const by = blocks.slice(0, 5).findIndex((b) => b.k === 'h' && /^(?:translated|edited|translation|illustrated|übersetzt|herausgegeben|traduit|traduction|tradotto|traducido|traduzione)\b.{3,80}$/i.test(said(b).trim()));
+  if (by >= 0 && blocks.slice(0, by).every((b) => b.k === 'h') && blocks.filter((b) => b.k === 'h').length > 1) {
+    const who = said(blocks[by]).trim().replace(/^\S+(?: (?:into|from|in|du|de|aus|dal|del)\b.*?)? (?:by|von|par|da|por)\s+/i, '');
+    if (who.length < 60 && !story.others.some((o) => flat(o) === flat(who))) story.others.push(who);
+    blocks.splice(by, 1);
+  }
   while (i < blocks.length && i < 6 && blocks[i].k === 'h' && known(flat(said(blocks[i]))) && blocks.filter((b) => b.k === 'h').length > 1) blocks.splice(i, 1);
   if (blocks[0]?.k === 'h' && blocks[0].join) Object.assign(blocks[0], { join: false, open: true });
 }

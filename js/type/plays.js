@@ -34,7 +34,7 @@ export function capitals(lines, lang = 'en') {
 }
 
 // ------------------------------------------------------------------ names
-const NOT_NAMES = /^(?:ACT|SCENE|SCÈNE|ACTE|AKT|SZENE|AUFTRITT|AUFZUG|CHAPTER|BOOK|PART|CANTO|THE END|END|FINIS|CURTAIN|PROLOGUE|EPILOGUE|CONTENTS|INTRODUCTION|NOTES?|PREFACE|ARGUMENT|DRAMATIS|PERSONS|CHARACTERS|PERSONEN|PERSONNAGES|[IVXLCDM]+)\b|^\S+ (?:Akt|Act|Acte|Aufzug|Auftritt|S[cz]ene|Scène|Handlung|Teil|Theil|Buch|Kapitel|Book|Part|Canto|Gesang)\b/iu;
+const NOT_NAMES = /^(?:ACT|SCENE|SCÈNE|ACTE|AKT|SZENE|AUFTRITT|AUFZUG|CHAPTER|BOOK|PART|CANTO|THE END|END|FINIS|CURTAIN|PROLOGUE|EPILOGUE|CONTENTS|INTRODUCTION|NOTES?|PREFACE|ARGUMENT|DRAMATIS|PERSONS|CHARACTERS|PERSONEN|PERSONNAGES|CHAP|SECT|SECTION|FIG|VOL|LIB|CAP|CH|OBS|EX|PROP|DEF|TABLE|PLATE|ITEM|[IVXLCDM]+)\b|^\S+ (?:Akt|Act|Acte|Aufzug|Auftritt|S[cz]ene|Scène|Handlung|Teil|Theil|Buch|Kapitel|Book|Part|Canto|Gesang)\b/iu;
 const TITLES = /^(?:Mr|Mrs|Ms|Dr|St|Messrs|Mme|Mlle|Prof|Rev|Hon|Sir|Vol|Fig|No|Cf|Ib|Ibid|Op|Cit|Ed|Eds|Tr|Trans|I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII)$/;
 /** ΤΡΟΦΟΣ, NURSE → Τροφος, Nurse: it is set in small capitals. */
 export function nameOf(s) {
@@ -131,7 +131,12 @@ const FORMS = [
   // … in small letters, often cut short
   { re: new RegExp(`^_?(\\p{Lu}[\\p{Ll}\\p{M}'’]{0,16}(?: \\p{Lu}[\\p{Ll}\\p{M}'’]{1,14})?)_?()(${DO})?[.:]_?\\s+(?=\\S)`, 'u'), least: 60, mild: true },
   // “_D. a. Moor._ Weiter!”: slanted, or set wide
-  { re: new RegExp(`^_(\\p{Lu}[^_()]{1,30}?)[.:,]?_()(${DO})?[.:]?\\s+(?=\\S)`, 'u'), least: 40, mild: true },
+  { re: new RegExp(`^_(\\p{Lu}[^_()]{1,30}?)[.:,]?_()(${DO})?[.:]?(?:\\s+|\\s*[—–]+\\s*|--\\s*)(?=\\S)`, 'u'), least: 40, mild: true },
+  // “_Wagner._” alone, slanted; and “_Faust_ allein.”, if he is known from the others
+  { solo: true, slant: true, re: /^_(\p{Lu}[^_()\n]{1,40}?)[.:,]?_()[.:]?$/u, least: 20 },
+  { solo: true, known: true, re: /^_(\p{Lu}[^_()\n]{1,40}?)[.:,]?_,?\s+(\p{Ll}[^_]{2,70}?|\([^()]{2,90}\)|_\(?[^_]{2,90}\)?_)[.:]?$/u },
+  // “Σωκράτης” alone, and under it, mostly set in, what he says
+  { solo: true, stand: true, mild: true, re: /^_?(\p{Lu}[\p{Ll}\p{M}'’]+(?: \p{Lu}[\p{Ll}\p{M}'’]+){0,2})_?$/u, least: 30 },
   // “TRYGAEUS I come to bring you this meat.”: nothing between them but the capitals
   { re: new RegExp(`^(${NAMED})()(${DO})?\\s+(?=[“"‘'¿¡(—–-]*(?:\\p{Lu}\\p{Ll}|\\p{Lu}\\b|\\p{Ll}|\\p{Lu}['’]))`, 'u'), least: 40, bare: true },
 ];
@@ -139,8 +144,10 @@ const FORMS = [
 function findSpeakers(lines) {
   const full = lines.reduce((n, l) => n + (l.trim() ? 1 : 0), 0);
   const uses = [];
+  let small = null; // (words in small letters → how often)
   for (const f of FORMS) {
     if (f.bare && uses.length) break;
+    if (f.known) continue;
     const count = new Map();
     lines.forEach((l, i) => {
       const t = l.trim();
@@ -151,11 +158,11 @@ function findSpeakers(lines) {
         // (something is said under it)
         let k = i + 1;
         while (k < lines.length && !lines[k].trim()) k++;
-        if (k - i > 3 || k >= lines.length || f.re.test(lines[k].trim())) return;
+        if (k - i > (f.stand ? 2 : 3) || k >= lines.length || f.re.test(lines[k].trim()) || (f.stand && i && lines[i - 1].trim())) return;
       }
       const k = flat(m[1]);
       if (!k) return;
-      const c = count.get(k) || { n: 0, at: i, last: -99, close: 0 };
+      const c = count.get(k) || { n: 0, at: i, last: -99, close: 0, name: m[1] };
       if (i - c.last < 2) c.close++;
       c.n++;
       c.last = i;
@@ -163,6 +170,16 @@ function findSpeakers(lines) {
     });
     const often = [...count].filter(([, c]) => c.n > (f.mild ? 4 : 2));
     const total = often.reduce((n, [, c]) => n + c.n, 0);
+    // (“True.” “Certainly.” “Of course.”: said by somebody, not somebody; the text has them as common words too. And the heads of
+    // printed pages, an address book's streets: as many names as lines)
+    if (f.mild || f === FORMS[2]) {
+      small ||= new Map((lines.join('\n').match(/(?<=[\p{Ll},] )\p{Ll}{2,}/gu) || []).reduce((m, w) => m.set(w, (m.get(w) || 0) + 1), new Map()));
+      const common = [...count.values()].filter((c) => (small.get(c.name.split(/[ .]/)[0].toLowerCase()) || 0) > 2).reduce((n, c) => n + c.n, 0);
+      const every = [...count.values()].reduce((n, c) => n + c.n, 0);
+      if (f.stand && (total < 0.7 * every || total < 0.03 * full || uses.length)) continue;
+      if (common > 0.6 * every || (count.size > 25 && count.size > every / 4)) continue;
+      if ([...count].filter(([k]) => k.length < 2).reduce((n, [, c]) => n + c.n, 0) > 0.3 * every) continue;
+    }
     // two at least, taking turns, and often enough for the length of the text
     if (often.length < 2 || total < f.least || total < 0.012 * full || often.some(([, c]) => c.n > 0.85 * total)) continue;
     uses.push({ f, names: new Set(f.mild || f.bare ? often.map(([k]) => k) : count.keys()), often: new Set(often.map(([k]) => k)), total });
@@ -170,11 +187,17 @@ function findSpeakers(lines) {
   if (!uses.length) return null;
   const most = Math.max(...uses.map((u) => u.total));
   const use = uses.filter((u) => u.total > 0.04 * most);
+  // (forms that only count for a name the others brought)
+  const all = new Set(use.flatMap((u) => [...u.often]));
+  for (const f of FORMS) if (f.known) use.push({ f, names: all, often: all, total: 0 });
   return (l, blank) => {
     const t = l.trim();
     if (t) for (const { f, names, often } of use) {
       const m = t.match(f.re);
       if (!m || !names.has(flat(m[1])) || NOT_NAMES.test(m[1])) continue;
+      if (!f.solo && /^\s*(?:(?:_[^_]{2,40}_[.,]?|und|and|et)\s*)+$/.test(t.slice(m[0].length))) continue; // (“_Faust._ _Mephistopheles._”: they come on)
+      if (f.slant && !often.has(flat(m[1])) && ((l) => l.length > 1 && l.every((x) => often.has(flat(x))))(m[1].split(/\s*(?:[,.]|\b(?:und|and|et)\b)\s*/).filter(Boolean))) continue; // (“_Faust. Mephistopheles._”)
+      if (f.slant && blank > 3 && !often.has(flat(m[1]))) continue; // (“_Nacht._”, after a wide gap: a scene)
       // (“DIE ANDRE.” in the middle of the lines, once: by itself, in capitals, with its point)
       if (!often.has(flat(m[1])) && !blank && !(f.solo && f === FORMS[0] && (/[.:]_?$/.test(t) || m[2]) && names.size > 6)) continue;
       return { name: m[1].trim(), act: ((f.solo ? m[2] : m[3]) || '').trim().replace(/^[,.]\s*/, ''), len: l.length - l.trimStart().length + m[0].length };
@@ -191,7 +214,7 @@ export function markSpeakers(lines) {
   const find = findSpeakers(lines);
   if (!find) return null;
   const out = [];
-  let blank = true;
+  let blank = 1; // (how many empty lines stand before it)
   for (const l of lines) {
     const hit = find(l, blank);
     if (hit) {
@@ -201,7 +224,7 @@ export function markSpeakers(lines) {
       const rest = l.slice(hit.len);
       if (rest.trim()) out.push(rest);
     } else out.push(l);
-    blank = !l.trim();
+    blank = l.trim() ? 0 : blank + 1;
   }
   return out;
 }
@@ -245,6 +268,63 @@ export function namesIn(story) {
   story.blocks = out;
 }
 
+// ------------------------------------------------------------------ a dialogue in prose
+const TOLD = [
+  /^\s*\[[—–\s〈<-]*(\p{Lu}[\p{L}\p{M}]{0,14}\.?(?: \p{Lu}[\p{L}\p{M}]{0,14}\.?)?)[〉>]?\]\s*/u, // [ΣΩ] Τί, [—ΙΠ] Ναί
+  /^\s*\*\*(\p{Lu}[\p{L}\p{M}]{0,14}\.?(?: \p{Lu}[\p{L}\p{M}]{0,14}\.?)?)\*\*[.:]?\s*/u, // **ΣΩ** Τί
+  /^\s*[〈⟨<{](\p{Lu}[\p{L}\p{M}]{0,14}\.?)[〉⟩>}]\s*/u, // 〈ΣΩ.〉 Τί
+  /^\s*(\p{Lu}{1,2}[\p{Lu}\p{M}]{0,6}\.(?:\s?\p{Lu}{2,6}\.)?)\s*(?=\S)/u, // ΣΩ. τί, ΝΕ. ΣΩ. τί
+  /^\s*(\p{Lu}[\p{Lu}\p{M}]{3,18})[.:]?\s+(?=[“"‘«(]?\p{L})/u, // ΔΑΜΝΙΠΠΟΣ Τί
+];
+/**
+ * Who speaks in a dialogue whose lines begin with it (texts: its paragraphs): t → [{ who, t }], a piece for everyone who
+ * speaks in it; or null, if nobody does.
+ */
+export function speakersIn(texts, story) {
+  let best = null;
+  const cast = story.lang === 'grc' ? castOf(story) : null;
+  const his = (k) => !!cast && cast.names.some((c) => flat(c.n).startsWith(k));
+  for (const re of TOLD) {
+    const count = new Map();
+    texts.forEach((t, i) => {
+      const m = t.match(re);
+      const k = m && flat(m[1]);
+      // (αʹ. βʹ. are numbers; so is IV.)
+      if (!k || /^[ivxlcdm]+$/.test(k) || (k.length < 2 && !/^\s*(?:\[|\*\*)/.test(t))) return;
+      if (!count.has(k)) count.set(k, { n: 0, at: i, name: m[1] });
+      count.get(k).n++;
+    });
+    const often = [...count.values()].filter((c) => c.n > 1);
+    const total = often.reduce((n, c) => n + c.n, 0);
+    // (in a dialogue whose people are known, one who speaks nearly all of it is enough)
+    const sure = [...count.keys()].filter(his).length > 1 && [...count.keys()].filter(his).length > 0.6 * count.size;
+    if (!sure && (often.length < 2 || total < 6 || total < 0.06 * texts.length || often.some((c) => c.n > 0.93 * total))) continue;
+    if (!best || total > best.total) best = { re, total, count };
+  }
+  if (!best) return null;
+  const known = new Set([...best.count].filter(([k, c]) => c.n > 1 || best.total > 40 || his(k)).map(([k]) => k));
+  const full = [...best.count.values()].filter((c) => flat(c.name).length > 4).map((c) => ({ n: nameOf(c.name), at: c.at, count: c.n }));
+  const long = longNames(full, story);
+  const capital = best.re === TOLD[4];
+  const inner = best.re === TOLD[3] || capital ? new RegExp(String.raw`(?<=[.;·!?…”"’)\]—–:]\s*|\s)(\p{Lu}{2}[\p{Lu}\p{M}]{0,16}${capital ? '' : String.raw`\.(?:\s?\p{Lu}{2,6}\.)?`})\s+(?=[“"‘«(]?\p{L})`, 'gu') : best.re === TOLD[0] ? /(?<=\s)\[(\p{Lu}[\p{L}\p{M}]{0,14}\.?)\]\s*/gu : best.re === TOLD[1] ? /(?<=\s)\*\*(\p{Lu}[\p{L}\p{M}]{0,14}\.?)\*\*[.:]?\s*/gu : null;
+  return (t) => {
+    const out = [];
+    const m = t.match(best.re);
+    let who = '';
+    let from = 0;
+    if (m && known.has(flat(m[1]))) [who, from] = [long(m[1].replace(/\.$/, '')), m[0].length];
+    let done = from;
+    if (inner) for (const q of t.slice(from).matchAll(inner)) {
+      if (!known.has(flat(q[1]))) continue;
+      out.push({ who, t: t.slice(done, from + q.index).trim() });
+      who = long(q[1].replace(/\.$/, ''));
+      done = from + q.index + q[0].length;
+    }
+    out.push({ who, t: t.slice(done).trim() });
+    return out.filter((x) => x.t);
+  };
+}
+
 // ------------------------------------------------------------------ what is done
 const DIRECT = /^\s*(?:\[[^\]]*\]?|\([^()]*\))[.]?\s*$/;
 /** A paragraph that says only what happens. */
@@ -258,7 +338,7 @@ export function isStage(runs) {
   return said.length > 0 && said.every((r) => (r.s || 0) & I) && /^(?:Enter|Exit|Exeunt|Re-enter|Curtain|Alarum|Flourish|Thunder|Music|Within|Aside|The curtain)\b/i.test(t);
 }
 /** Its brackets gone, slanted throughout. */
-function asStage(runs) {
+export function asStage(runs) {
   const out = runs.filter((r) => r.t !== undefined || r.n || r.br).map((r) => (r.t !== undefined ? { ...r, s: (r.s || 0) | I } : r));
   const first = out.find((r) => r.t && r.t.trim());
   const last = [...out].reverse().find((r) => r.t && r.t.trim());
@@ -291,7 +371,7 @@ function refOf(ref, pieces = false) {
   let m;
   if (/^(?:unit|unknown|post|ante)\b|^unit_/i.test(r)) return { sure: 0 };
   // (“book 10g**,17”: the 17th piece of a papyrus)
-  if (pieces && (m = r.match(/^book (\d+[a-z]?)\*{0,2}(?:,(\d+[a-z]?(?:\/[a-z])?))?(?:\.(\d+))?$/))) return { sure: 0, piece: m[1] + (m[2] ? ', ' + m[2] : '') };
+  if (pieces && (m = r.match(/^book ([A-Z]?\d+[a-z]?)[*?]{0,2}(?:,(\d+[a-z]?(?:\/[a-z])?))?(?:\.(\d+))?$/))) return { sure: 0, piece: m[1] + (m[2] ? ', ' + m[2] : '') };
   if ((m = r.match(/^(?:book|b\.?|\p{L}+)\s+(\d+)[.,:]\s?(\d+)([a-z]?)$/iu))) return { book: +m[1], sure: +m[2], sub: m[3] };
   if ((m = r.match(/^(\d+)\.(\d+)$/))) return { sure: +m[2] === 1 ? +m[1] : 0, from: +m[1], nth: +m[2] };
   if ((m = r.match(/^(\d+)\s*([a-z]?)(?:\s*[-–/,]\s*(\d+)[a-z]?)?$/))) return { sure: +m[1], sub: m[2], to: m[3] ? +m[3] : 0 };
@@ -336,7 +416,9 @@ function shortName(t, known) {
  * rows: [{ ref, t }] → blocks, or null if it isn't verse. say(t) → runs.
  */
 export function fromRows(rows, say, story) {
-  const pieces = rows.filter((r) => /^book \d+[a-z]?\*/.test(r.ref)).length > 3;
+  // (“book 283.2”: as many “books” as that, of a line or two each, are fragments; so are those with a star)
+  const books = new Set(rows.map((r) => (r.ref.match(/^book ([^.\s]+)/) || [])[1]).filter(Boolean));
+  const pieces = rows.filter((r) => /^book \d+[a-z]?\*/.test(r.ref)).length > 3 || (books.size > 1 && rows.length / books.size < 16);
   const list = rows.map(({ ref, t }) => ({ ...refOf(ref, pieces), ref, t: t.replace(/\[(?:spk_[^\]]*|para)\]/g, '').trim() })).filter((r) => r.t);
   // (a papyrus: “I,ii”, “61+82”, “752N” name its columns and scraps, and each counts its lines anew)
   const SCRAP = /^(?:\d{1,3}(?:\s?\+\s?\d{1,3})*[A-Z]?|[IVX]+,\s?[ivx]+)$/;
@@ -496,7 +578,7 @@ export function settle(raw, say, story) {
   }
   if (apps.length) below(apps, at, nos, story);
   if (out.some((b) => b.who)) story.play = true;
-  if (story.play) roles(out, story);
+  if (story.play) rolesOf(out, story);
   return out;
 }
 
@@ -504,7 +586,7 @@ export function settle(raw, say, story) {
  * Who speaks, as Greek plays are printed: named in full where he first comes on, from then on by two letters or as many as it
  * takes to tell him from the others (ΑΓ. Ἀγαμέμνων, ΑΓΓ. Ἄγγελος). forms (other tongues): name → how this book writes it.
  */
-function roles(blocks, story, forms = null) {
+export function rolesOf(blocks, story, forms = null) {
   const count = new Map();
   for (const { who } of blocks) if (who && who !== '—') count.set(who, (count.get(who) || 0) + 1);
   const sig = new Map();
@@ -562,6 +644,21 @@ export function asPlay(story) {
   const { blocks } = story;
   const heads = blocks.filter((b) => b.k === 'h' && b.speaker);
   if (heads.length < 6) return;
+  // (a speech of one or two verses is verse too, in a play that is; not where prose is spoken round about it)
+  const paras = blocks.filter((b) => b.k === 'p' && (!b.cls || b.cls === 'verse'));
+  if (paras.filter((b) => b.cls === 'verse').length > 0.6 * paras.length) {
+    const prose = blocks.map((b) => b.k === 'p' && !b.cls && !b.runs.some((r) => r.br) && wordsOf(b.runs).length > 90);
+    for (let i = blocks.length; i--; ) {
+      const b = blocks[i];
+      if (b.k !== 'p' || b.cls || b.part || b.align || isStage(b.runs) || prose.slice(Math.max(0, i - 6), i + 7).some(Boolean)) continue;
+      const parts = [[]];
+      for (const r of b.runs) r.br ? parts.push([]) : parts[parts.length - 1].push(r);
+      const ls = parts.filter((p) => wordsOf(p).trim());
+      const after = blocks[i - 1] && (blocks[i - 1].speaker || blocks[i - 1].cls === 'verse' || blocks[i - 1].cls === 'stage');
+      if (!after || !ls.length || ls.some((p) => wordsOf(p).length > 70)) continue;
+      blocks.splice(i, 1, ...ls.map((runs, k) => ({ ...b, cls: 'verse', in: 0, gap: k ? false : b.gap, runs })));
+    }
+  }
   const names = heads.map((b) => wordsOf(b.runs).split('\u0002')[0].replace(/[([].*$/, '').trim());
   // names written out: in the list of those who come on, or as speakers
   const full = [];
@@ -573,12 +670,16 @@ export function asPlay(story) {
   const called = new Set(names.map(flat));
   const often = new Map();
   for (const n of names) often.set(flat(n), [n, (often.get(flat(n)) || [n, 0])[1] + 1]);
-  for (const [n] of often.values()) if (flat(n).length > 5) full.push(nameOf(n));
+  // (“Faust.” is no short form of anything: the play itself calls him so)
+  const spoken = new Map();
+  for (const b of blocks) if (b.k === 'p' && b.runs) for (const m of wordsOf(b.runs).matchAll(/\p{Lu}[\p{Ll}\p{M}]{2,}(?![\p{L}.])/gu)) spoken.set(flat(m[0]), (spoken.get(flat(m[0])) || 0) + 1);
+  for (const [n] of often.values()) if (flat(n).length > 5 || (flat(n).length > 2 && (spoken.get(flat(n)) || 0) > (flat(n).length > 4 ? 0 : 2))) full.push(nameOf(n));
   const long = longNames(full, story);
   // (an act begins on a page of its own; its scenes run on. Where there are only scenes, they are the chapters)
   const scene = (b) => b.k === 'h' && !b.speaker && /^\W*(?:(?:SCENE|SCÈNE|SZENE|SCENA|ESCENA|AUFTRITT)\b|\S+ (?:AUFTRITT|SZENE|SCENE|SCÈNE)\b)/iu.test(wordsOf(b.runs));
   const actual = (b) => b.k === 'h' && !b.speaker && /^\W*(?:(?:ACT|ACTE|AKT|ATTO|ACTO|AUFZUG)\b|\S+ (?:AKT|AUFZUG|ACT|ACTE)\b)/iu.test(wordsOf(b.runs));
   if (blocks.some(actual)) for (const b of blocks) if ((b.open || b.join) && scene(b)) Object.assign(b, { open: false, join: false, lvl: 1, depth: Math.max(1, b.depth || 0) });
+  const wordy = names.filter((n) => flat(n).length > 4).length > 0.5 * names.length; // (names are written out here: a point is only a point)
   let quiet = true; // (nobody has spoken since the heading)
   const forms = new Map();
   const out = [];
@@ -597,12 +698,13 @@ export function asPlay(story) {
       const own = (m ? m[1] : n).trim();
       const note = b.runs.filter((r) => r.n);
       who = long(own);
+      if (wordy) who = who.replace(/(?<=\p{L}{4})\.$/u, '');
       if (!forms.has(who)) forms.set(who, new Map());
       forms.get(who).set(nameOf(own), (forms.get(who).get(nameOf(own)) || 0) + 1);
       act = a || (m ? m[2] : '');
       // (in prose it stands in the line, after his name)
       const next = blocks[i + 1];
-      if (act && !note.length && next && next.k === 'p' && next.cls !== 'verse' && !isStage(next.runs)) {
+      if (act && !note.length && next && next.k === 'p' && next.cls !== 'verse' && next.cls !== 'stage' && !isStage(next.runs)) {
         const x = act.replace(/^[[(]\s*|\s*[\])]\s*[.:]?$/g, '');
         blocks[i + 1] = { ...next, runs: [{ t: `(${x}) `, s: I }, ...next.runs] };
         act = '';
@@ -623,8 +725,8 @@ export function asPlay(story) {
     if (who) quiet = false;
     // (“Faust und Wagner.”: those who come on now)
     const only = wordsOf(b.runs).trim();
-    const come = !who && only.length < 80 && /^[^!?,;:]*\.$/.test(only) && ((l) => l.length > 1 && l.every((x) => called.has(flat(x))))(only.slice(0, -1).split(/\s*(?:,|\b(?:und|and|et)\b)\s*/).filter(Boolean));
-    if (sets || come || isStage(b.runs)) {
+    const come = !who && only.length < 80 && /^[^!?,;:]*\.$/.test(only) && ((l) => l.length > 1 && l.every((x) => called.has(flat(x))))(only.slice(0, -1).split(/\s*(?:[,.]|\b(?:und|and|et)\b)\s*/).filter(Boolean));
+    if (sets || come || b.cls === 'stage' || isStage(b.runs)) {
       out.push({ ...b, cls: 'stage', in: 0, align: undefined, runs: asStage(b.runs), ...(who && { who }) });
       if (who) who = '';
       continue;
@@ -647,19 +749,22 @@ export function asPlay(story) {
   }
   story.blocks = out;
   story.play = true;
-  roles(out, story, forms);
+  rolesOf(out, story, forms);
   shared(story);
 }
 
 /** A line that begins far in where another begins to speak goes on in the line of the one before him. */
 function shared({ blocks }) {
   let last = null;
-  for (const b of blocks) {
-    if (b.k !== 'p' || b.cls === 'stage' || b.cls === 'strophe') continue;
-    if (b.cls === 'verse' && b.who && last && last.cls === 'verse' && (b.in || 0) >= 4 && !b.shift) {
+  blocks.forEach((b, i) => {
+    if (b.k !== 'p' || b.cls === 'stage' || b.cls === 'strophe') return;
+    // (a song stands far in with all its lines: none of them is anybody else's)
+    const next = blocks[i + 1];
+    const song = next && next.cls === 'verse' && !next.who ? (next.in || 0) >= (b.in || 0) : last && wordsOf(last.runs).length + wordsOf(b.runs).length > 76;
+    if (b.cls === 'verse' && b.who && last && last.cls === 'verse' && (b.in || 0) >= 4 && !b.shift && !song) {
       b.shift = 1;
       b.in = 0;
     }
     last = b;
-  }
+  });
 }

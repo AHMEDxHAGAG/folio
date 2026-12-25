@@ -1,4 +1,4 @@
-// Who comes on in the Greek plays: [poet, what the play is called here and there, its people in the order in which they enter,
+// Who comes on in the Greek plays, and in Plato's dialogues: [poet, what the play is called here and there, its people in the order in which they enter,
 // each with the number of his speeches]. A text that has only “Τρ.” or ΤΡΟΦΟΣ for him gets Τροφός from here.
 // (Names and counts from the editions of the Perseus Digital Library, CC BY-SA 4.0.)
 
@@ -49,6 +49,36 @@ const CASTS = [
   ['Aristophanes', 'Ranae|Frogs|Βάτραχοι', 'Ξανθίας 126|Διόνυσος 270|Ἡρακλῆς 44|Νέκρος 5|Χάρων 15|Βάτραχοι 9|Χορός 42|Ἄιακος 52|Θεράπαινα 4|Πανδοκευτρία 10|Πλαθάνη 7|Εὐριπίδης 89|Αἰσχύλος 69|Αἰσχύλος καὶ Εὐριπίδης 3|Πλούτων 7'],
   ['Aristophanes', 'Ecclesiazusae|Assemblywomen|Ἐκκλησιάζουσαι', 'Πραξάγορα 103|Γυνὴ Α 34|Γυνὴ Β 16|Γυνὴ Γ 1|Χορός 16|Βλέπυρος 97|Ἀνήρ 10|Χρέμης 28|Ἀνὴρ Α 48|Ἀνὴρ Β 47|Κηρύκαινα 1|Γραῦς Α 43|Νεᾶνις 16|Νεανίας 48|Γραῦς Β 15|Γραῦς Γ 9|Θεραπαίνα 5'],
   ['Aristophanes', 'Plutus|Wealth|Πλοῦτος', 'Καρίων 133|Χρεμύλος 201|Πλοῦτος 40|Χορός 17|Βλεψίδημος 52|Πενία 36|Γυνή 23|Δίκαιος 36|Συκοφάντης 30|Γραῦς 39|Νεανίας 18|Ἑρμῆς 23|Ἱερεύς 7'],
+  // Plato's dialogues
+  ['Plato', 'Euthyphro|Εὐθύφρων', 'Εὐθύφρων 116|Σωκράτης 116'],
+  ['Plato', 'Crito|Κρίτων', 'Σωκράτης 48|Κρίτων 47'],
+  ['Plato', 'Phaedo|Φαίδων', 'Ἐχεκράτης 17|Φαίδων 17'],
+  ['Plato', 'Cratylus|Κρατύλος', 'Ἑρμογένης 293|Κρατύλος 90|Σωκράτης 378'],
+  ['Plato', 'Theaetetus|Θεαίτητος', 'Εὐκλείδης 11|Τερψσίων 10|Σωκράτης 499|Θεόδωρος 89|Θεαίτητος 411'],
+  ['Plato', 'Sophist|Sophista|Σοφιστής', 'Θεόδωρος 6|Σωκράτης 6|Ξένος 583|Θεαίτητος 581'],
+  ['Plato', 'Statesman|Politicus|Πολιτικός', 'Σωκράτης 4|Θεόδωρος 5|Ξένος 442|Νεώτερος Σωκράτης 440'],
+  ['Plato', 'Philebus|Φίληβος', 'Σωκράτης 567|Πρώταρχος 559|Φίληβος 14'],
+  ['Plato', 'Symposium|Banquet|Συμπόσιον', 'Ἀπολλόδωρος 3|Ἑταῖρος 2'],
+  ['Plato', 'Phaedrus|Φαῖδρος', 'Σωκράτης 187|Φαῖδρος 186'],
+  ['Plato', 'Alcibiades 1|Alcibiades I|First Alcibiades|Ἀλκιβιάδης αʹ|Ἀλκιβιάδης Α|Alcibiades', 'Σωκράτης 452|Ἀλκιβιάδης 451'],
+  ['Plato', 'Alcibiades 2|Alcibiades II|Second Alcibiades|Ἀλκιβιάδης βʹ|Ἀλκιβιάδης Β|Alcibiades B', 'Σωκράτης 91|Ἀλκιβιάδης 90'],
+  ['Plato', 'Hipparchus|Ἵππαρχος', 'Σωκράτης 81|Ἑταῖρος 80'],
+  ['Plato', 'Theages|Θεάγης', 'Δημόδοκος 11|Σωκράτης 66|Θεάγης 58'],
+  ['Plato', 'Laches|Λάχης', 'Λυσίμαχος 12|Νικίας 49|Λάχης 77|Παῖδες 1|Σωκράτης 108|Μελησίας 7'],
+  ['Plato', 'Euthydemus|Εὐθύδημος', 'Κρίτων 32|Σωκράτης 33'],
+  ['Plato', 'Protagoras|Πρωταγόρας', 'Ἑταῖρος 11|Σωκράτης 11'],
+  ['Plato', 'Gorgias|Γοργίας', 'Καλλίκλης 236|Σωκράτης 527|Χαιρεφῶν 14|Γοργίας 97|Πῶλος 207'],
+  ['Plato', 'Meno|Μένων', 'Μένων 207|Σωκράτης 283|Παῖς 52|Ἄνυτος 24'],
+  ['Plato', 'Greater Hippias|Hippias Major|Ἱππίας Μείζων|Hippias Greater', 'Σωκράτης 179|Ἱππίας 178'],
+  ['Plato', 'Lesser Hippias|Hippias Minor|Ἱππίας Ἐλάττων|Hippias Lesser', 'Εὔδικος 4|Σωκράτης 113|Ἱππίας 112'],
+  ['Plato', 'Ion|Ἴων', 'Σωκράτης 86|Ἴων 85'],
+  ['Plato', 'Menexenus|Μενέξενος', 'Σωκράτης 17|Μενέξενος 16'],
+  ['Plato', 'Cleitophon|Clitophon|Κλειτοφῶν', 'Σωκράτης 2|Κλειτόφων 2'],
+  ['Plato', 'Timaeus|Τίμαιος', 'Σωκράτης 19|Τίμαιος 17|Ἑρμοκράτης 1|Κριτίας 4'],
+  ['Plato', 'Critias|Κριτίας', 'Τίμαιος 1|Κριτίας 2|Σωκράτης 1|Ἑρμοκράτης 1'],
+  ['Plato', 'Minos|Μίνως', 'Σωκράτης 96|Ἑταῖρος 95'],
+  ['Plato', 'Laws|Leges|Νόμοι', 'Ἀθηναῖος 886|Κλεινίας 796|Μέγιλλος 113'],
+  ['Plato', 'Epinomis|Ἐπινομίς', 'Κλεινίας 14|Ἀθηναῖος 14'],
 ];
 
 /** The play a story is, if it is one of them: { poet, titles, names: [{ n, count }] }, or null. */
@@ -56,7 +86,7 @@ export function castOf(story) {
   const t = flat(story.title || '') + ' ' + flat(story.subtitle || '');
   if (t.length < 4) return null;
   const by = flat(story.author || '');
-  const poets = { aeschylus: 'aeschylus αισχυλοσ', sophocles: 'sophocles σοφοκλησ', euripides: 'euripides ευριπιδησ', aristophanes: 'aristophanes αριστοφανησ' };
+  const poets = { aeschylus: 'aeschylus αισχυλοσ', sophocles: 'sophocles σοφοκλησ', euripides: 'euripides ευριπιδησ', aristophanes: 'aristophanes αριστοφανησ', plato: 'plato πλατων' };
   const hits = CASTS.filter(([a, titles]) => titles.split('|').some((x) => t.split(' ').some((q) => q === flat(x) || (flat(x).length > 5 && q.includes(flat(x))))) && (!by || poets[flat(a)].split(' ').some((p) => by.includes(p.slice(0, 7)))));
   if (hits.length !== 1) return null;
   const [poet, titles, names] = hits[0];

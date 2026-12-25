@@ -6,20 +6,44 @@
 // What it goes by, above all: would the next line's first word still have fitted on this one? In prose it never would, the
 // line was full; where it would, the line was ended on purpose: verse, a list, an address.
 
-import { I, B, SUP, LNUM } from './faces.js';
+import { I, B, SC, SUP, LNUM, WIDE } from './faces.js';
 import { closeUp, gatherNotes, noEnd, noSmallPrint, oldPages, slanted, underscored } from './gather.js';
 import { isMarkdown, readMd } from './md.js';
 import { SPEAKS, asPlay, capitals, fromRows, markSpeakers } from './plays.js';
+import { counted, fromReferences } from './prose.js';
 export { decodeText, noText } from './letterset.js';
 
 const WORDS = {
-  en: 'the and of to that was with his which not you have from this',
+  en: 'the and of that was with his for not which they have from',
   de: 'und der die das nicht ist ich sich mit den ein auch dem war',
   fr: 'les des une est que qui dans pas pour vous elle avec sur',
   it: 'che di non una per con sono della più gli come era',
   es: 'que los las una por con para del como más pero había',
   la: 'et in est non ut cum quod ad qui sed quae esse atque enim',
+  nl: 'het een van niet dat ik zijn met voor ook aan maar wordt',
+  sv: 'och att det som är icke inte på med för var jag av',
+  da: 'og at det som er ikke på med for var jeg af til',
+  no: 'og at det som er ikke på med for var jeg av til',
+  fi: 'ja on ei että hän oli se kuin niin mutta myös sen minä joka ovat',
+  pt: 'que não uma com para os as do da em por mais seu',
+  pl: 'w nie się że jest jak ale co był przez jego tylko',
+  cs: 'že jsem jako který ale aby když jeho jest není byl bylo',
+  hu: 'az és hogy nem egy volt meg mint már még csak vagy',
+  ca: 'amb els és són aquest una per com més també seva quan',
+  ro: 'și în nu că din mai este care pentru sunt',
+  eo: 'kaj estas mi li ke al kun sed oni estis tiu',
 };
+/** What a library calls them. */
+export const NAMES = { english: 'en', german: 'de', french: 'fr', italian: 'it', spanish: 'es', latin: 'la', dutch: 'nl', swedish: 'sv', danish: 'da', norwegian: 'no', finnish: 'fi', portuguese: 'pt', polish: 'pl', czech: 'cs', hungarian: 'hu', catalan: 'ca', romanian: 'ro', esperanto: 'eo', russian: 'ru', japanese: 'ja' };
+/** The language a file says it is in, if the text agrees that it could be: “Finnish” → fi. */
+export function declared(name, guess) {
+  const l = NAMES[String(name || '').trim().toLowerCase().split(/[ ,(]/)[0]];
+  const own = guess.split('-')[0];
+  if (!l || l === own || /^(?:zh|grc|el|ja|ru)/.test(guess)) return guess;
+  // (a wrong label is commoner than a wrong guess, but for neighbours; and for what nobody guesses)
+  const near = [['da', 'no', 'sv'], ['es', 'pt', 'ca', 'it'], ['de', 'nl'], ['pl', 'cs']];
+  return near.some((g) => g.includes(l) && g.includes(own)) || !/^(?:en|de|fr|it|es|la)$/.test(l) ? l : guess;
+}
 /** { lang, greek (share of its letters) } */
 export function tongue(text) {
   const s = text.length > 60000 ? text.slice(0, 20000) + text.slice(text.length >> 1, (text.length >> 1) + 20000) : text;
@@ -30,6 +54,11 @@ export function tongue(text) {
   if (greek > 0.5) return { lang: /[\u1f00-\u1fff]/.test(s) ? 'grc' : 'el', greek };
   const count = new Map();
   for (const w of s.toLowerCase().match(/\p{L}+/gu) || []) count.set(w, (count.get(w) || 0) + 1);
+  const cyr = (s.match(/[\u0400-\u04ff]/g) || []).length / letters;
+  if (cyr > 0.5) return { lang: 'ru', greek };
+  if ((s.match(/[\u0590-\u05ff]/g) || []).length / letters > 0.5) return { lang: 'he', greek };
+  if ((s.match(/[\u0600-\u06ff]/g) || []).length / letters > 0.5) return { lang: 'ar', greek };
+  if ((s.match(/[\u3040-\u30ff]/g) || []).length / letters > 0.15) return { lang: 'ja', greek, han: 0 };
   let best = 'en';
   let most = 0;
   for (const [l, ws] of Object.entries(WORDS)) {
@@ -67,7 +96,7 @@ const STARTS = /[\s([{—–„“‘‚«»_*/\u2014-]/;
 export const quoted = (t, lang = 'en') => quotedSigns(t.replace(/``/g, '"').replace(/''/g, '"'), lang).join('');
 /** The same, for each sign what becomes of it (so that text in pieces keeps its pieces). */
 export function quotedSigns(t, lang = 'en') {
-  const [o, c, o1, c1] = /^de/.test(lang) ? ['„', '“', '‚', '‘'] : /^fr/.test(lang) ? ['«\u202f', '\u202f»', '“', '”'] : ['“', '”', '‘', '’'];
+  const [o, c, o1, c1] = /^(?:de|cs)/.test(lang) ? ['„', '“', '‚', '‘'] : /^(?:fi|sv)/.test(lang) ? ['”', '”', '’', '’'] : /^(?:pl|hu|ro)/.test(lang) ? ['„', '”', '‚', '’'] : /^(?:da|no)/.test(lang) ? ['»', '«', '›', '‹'] : /^ru/.test(lang) ? ['«', '»', '„', '“'] : /^fr/.test(lang) ? ['«\u202f', '\u202f»', '“', '”'] : ['“', '”', '‘', '’'];
   const out = [];
   let open = false;
   let single = false;
@@ -99,19 +128,80 @@ export function quotedSigns(t, lang = 'en') {
   return out;
 }
 
+// What each of the typists' signs stands for in the text at hand; most say it themselves (“gesperrt: +Pluszeichen+”, “Italic
+// text is denoted by _underscores_”), each in another way.
+const USUAL = { _: I, '=': B, '+': WIDE, '~': WIDE, $: B, '#': B };
+let signs = USUAL;
+const MEANS = [
+  [WIDE, /gesperrt|sperr|spaced|spacing|spärr|harvennet|spaziat|spatie|espacé|espaciad/i],
+  [B, /\bfett(?:e[rnsm]?|druck|gedruckt\w*|schrift|gesetzt\w*)?\b|\bbold|\bemboldened|\bgras(?:se)?\b|negrit[ao]|grassetto|lihavo|\bvet(?:te|gedrukt)?\b/i],
+  [SC, /kapit[aä]l|small.?cap|petites.cap|versalit|maiuscolett|klein.?kapit|kapiteel/i],
+  [I, /kursiv|\bitalic|\bcursi(?:v|ef|va)|italique|corsivo|unterstrich(?:en|ne)|underlined/i],
+  [0, /\bantiqua(?:-?(?:schrift|text|druck|typen))?\b|sans.?serif|roman type|\bgothic|black.?letter/i],
+];
+const NOTED = /transcri|transkri|\boriginal|\btext\b|\btype(?:s|face)?\b|\bfonts?\b|schrift|\bdruck|typogr|\btesto\b|\bcaract|carattere|underscore|unterstrich|gleichheits|pluszeichen|tilde|symbol|\bindicat|markier|indiqu/i;
+/** The text's own word for its signs, from its first pages and its last. */
+export function legendOf(s) {
+  const out = { ...USUAL };
+  const zone = (s.slice(0, 14000) + '\n\n' + s.slice(-9000)).replace(/[|│]/g, ' ').replace(/[ \t]*\n(?!\s*\n)[ \t]*/g, ' ')
+    .split(/\n\s*\n/)
+    // (only where it speaks of its own type)
+    .filter((p) => p.length < 2600 && NOTED.test(p) && !/respectiv|\bbzw\b|beziehungsweise/i.test(p))
+    .join('\n\n');
+  for (const m of zone.matchAll(/(?<![\p{L}\d])([_=+~$#])(?=[^\s_=+~$#])([^\n_=+~$#]{2,40})\1(?![\p{L}\d])/gu)) {
+    // the last word before it that says what type it is, or the first after
+    const before = zone.slice(Math.max(0, m.index - 130), m.index).split(/\n\s*\n|(?<=[a-zäöü)“”"_=+~$#])\.\s|;\s/).pop();
+    const after = zone.slice(m.index + m[0].length, m.index + m[0].length + 60).split(/\n|[.;,]/)[0];
+    // (“=fett=”, “_italics_”: it says so itself)
+    const itself = MEANS.find(([, re]) => re.test(m[2]));
+    if (itself && m[2].length < 28 && !out[m[1] + '!']) {
+      (out[m[1]] = itself[0]), (out[m[1] + '!'] = true);
+      continue;
+    }
+    if (!/:|is |are |ist |wird|with|by|in |as |durch|mit|con |par |entre|enclos|surround|denot|marked|indicat|marqu|dargestellt|ausgezeichnet|gekennzeichnet|markier/i.test(before + after)) continue;
+    let best = null;
+    for (const [style, re] of MEANS) {
+      const all = [...before.matchAll(new RegExp(re.source, 'gi'))];
+      if (all.length && (!best || all[all.length - 1].index > best.at)) best = { style, at: all[all.length - 1].index };
+    }
+    if (!best) for (const [style, re] of MEANS) {
+      const at = (m[2] + ' ' + after).search(re);
+      if (at >= 0 && (!best || at < best.at)) best = { style, at };
+    }
+    if (best && !out[m[1] + '!']) (out[m[1]] = best.style), (out[m[1] + '!'] = true);
+  }
+  return out;
+}
+const RAISED = /\^(?:\{([^{}\n]{1,12})\}|([\p{L}\d]{1,3})(?![\p{L}\d]))/gu;
+
 /** The marks typists used, as runs: _italics_, *bold* or =bold=, {17} for the pages of an older edition. */
 export function inline(s) {
   const runs = [];
   const push = (t, st = 0) => t && runs.push({ t, s: st });
-  const re = /(?<![\p{L}\d*=&#])(\*\*?|=|&|#)(?=[\p{L}“„"'‘\d(])([^*=&#\n]{1,1500}?)(?<=[\p{L}.,;:!?”“"'’\d)])\1(?![\p{L}*=&#\d])|\{(\d{1,4}[a-f]?|[IVXLC]+)\} ?/gu;
+  const re = /(?<![\p{L}\d*=&#+~$])(\*\*?|=|&|#|\+|~|\$)(?=[\p{L}“„"'‘»«\d(])((?:(?!\1)[^\n]){1,1500}?)(?<=[\p{L}.,;:!?”“"'’»«\d)])\1(?![\p{L}*=&#+~$\d])|\{(\d{1,4}[a-f]?|[IVXLC]+)\} ?/gu;
   let at = 0;
   for (const m of s.matchAll(re)) {
     push(s.slice(at, m.index));
     if (m[3]) runs.push({ t: m[3], s: SUP | LNUM, sec: 1 }, { t: '\u2009', s: 0, sec: 1 });
-    else push(m[2], m[1] === '#' ? 0 : B);
+    else push(m[2], signs[m[1]] ?? B);
     at = m.index + m[0].length;
   }
   push(s.slice(at));
+  // (y^{e}, M^r: raised letters)
+  if (s.includes('^')) for (let i = 0; i < runs.length; i++) {
+    const r = runs[i];
+    if (r.sec || !r.t.includes('^')) continue;
+    const bits = [];
+    let from = 0;
+    for (const m of r.t.matchAll(RAISED)) {
+      if (m.index > from) bits.push({ t: r.t.slice(from, m.index), s: r.s });
+      bits.push({ t: m[1] || m[2], s: r.s | SUP });
+      from = m.index + m[0].length;
+    }
+    if (from < r.t.length) bits.push({ t: r.t.slice(from), s: r.s });
+    runs.splice(i, 1, ...bits);
+    i += bits.length - 1;
+  }
   const out = underscored(runs);
   return out.length ? out : [{ t: '', s: 0 }];
 }
@@ -137,7 +227,7 @@ const plain = (x) => x.lines.map((l) => l.trim()).join(' ').replace(/\s+/g, ' ')
 const firstWord = (l) => (l.trim().match(/^\S+/) || [''])[0].length;
 
 /** Of its lines but the last: how many could have taken the next one's first word too, if they had been w long? */
-function free(lines, w) {
+export function free(lines, w) {
   if (lines.length < 2) return 0;
   let n = 0;
   for (let i = 0; i + 1 < lines.length; i++) if (lines[i].length + 1 + firstWord(lines[i + 1]) <= w) n++;
@@ -151,6 +241,7 @@ function gutenberg(s, story) {
     const head = s.slice(0, start);
     const get = (k) => (head.match(new RegExp(`^${k}:[ \\t]*(.+(?:\\n[ \\t]+\\S.*)*)`, 'im')) || [])[1]?.replace(/\s+/g, ' ').trim();
     story.title = quoted(get('Title') || '');
+    story.said = get('Language') || '';
     const who = get('Author') || '';
     story.author = /^(?:unknown|anonymous|various)$/i.test(who) ? '' : who;
     const tr = get('Translator');
@@ -175,8 +266,28 @@ function itself(s, story) {
     const end = s.search(/\n[—–-]\nCanonical:/);
     if (end >= 0) s = s.slice(0, end);
     story.rights = [...about, 'Text: Eulogikon, public domain'];
-    story.told = true;
+    story.told = story.eul = true;
     return s;
+  }
+  // MIT's Internet Classics Archive: a head and a foot of its own; its dashes are hyphens (“in every respect- something is”)
+  const saved = s.slice(0, 6000).indexOf('Provided by The Internet Classics Archive');
+  if (saved > 0 && /^\s*<(?:base|html|table)/i.test(s)) s = s.slice(saved); // (kept by a search engine, with its own page above it)
+  const mit = s.match(/^\s*Provided by The Internet Classics Archive[\s\S]{0,200}?\n\s*\n(.+)\nBy (.+)\n([\s\S]{0,400}?)\n-{20,}\n/);
+  if (mit) {
+    story.title = mit[1].trim();
+    story.author = mit[2].trim();
+    story.fronted = true; // (its title page is taken off already)
+    const by = mit[3].match(/Translated by (.+)/);
+    if (by) story.others.push(by[1].trim());
+    story.told = true;
+    s = s.slice(mit[0].length);
+    s = s.replace(/<\/pre>\s*(?:<\/body>)?\s*(?:<\/html>)?\s*$/i, '');
+    const end = s.search(/\n-{20,}\s*\n\s*Copyright statement:/);
+    if (end > 0) (story.rights = s.slice(end).replace(/-{20,}/g, '').split(/\n\s*\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean)), (s = s.slice(0, end));
+    // (where a paragraph ends, its line ends with a space; in verse all of them do)
+    const all = s.match(/\S.*$/gm) || [];
+    if (all.filter((l) => / $/.test(l)).length < 0.8 * all.length) s = s.replace(/ \n(?=\S)/g, '\n\n');
+    return s.replace(/^THE END\s*$/m, '').replace(/([\p{L},;:)”"'])-(?= ?\n| )/gu, '$1--').replace(/-- ?\n/g, '--');
   }
   const top = s.match(/^\s*(?:---\n)?((?:(?:title|author|editor|subtitle|language|lang|year|date|translator|publisher|titel|autor|untertitel|sprache|jahr)\s*:.*\n)+)(?:---\n)?/i);
   if (!top) return s;
@@ -206,34 +317,12 @@ function byReference(lines, story) {
   // (a name on a line of its own, without a reference, is who speaks)
   const name = (l) => /^\s*[〈⟨<[]?\p{Lu}[\p{Lu}\p{M} .,'’΄〉⟩>\]]{1,40}(?:\s*\([^()]*\))?\s*$/u.test(l) && /\p{Lu}\p{M}*\p{Lu}/u.test(l);
   const rows = lines.filter((l) => l.trim() && !name(l)).map((l) => l.match(/^([^\t]{1,32})\t+(.*)$/));
-  if (rows.length < 8 || rows.filter(Boolean).length < 0.7 * rows.length) return null;
+  if (rows.length < (story.eul ? 1 : 8) || rows.filter(Boolean).length < 0.7 * rows.length) return null;
   const list = lines.map((l) => l.match(/^([^\t]{1,32})\t+(.*)$/) || [l, '', l]).map(([, ref, t]) => ({ ref: ref.trim(), t: t.trim() })).filter((r) => r.t || r.ref);
   const lens = list.map((r) => r.t.length).sort((a, b) => a - b);
-  const verse = lens[Math.floor(lens.length * 0.9)] < 75 || !!story.inVerse;
-  if (verse) return fromRows(list, inline, story);
-  // (what all references begin with says nothing)
-  const same = list[1].ref.match(/^[^\d]*/)[0];
-  const cut = same && list.filter((r) => r.ref.startsWith(same)).length > 0.8 * list.length ? same.length : 0;
-  const out = [];
-  let last = '';
-  let who = '';
-  for (const { ref, t } of list) {
-    const r = ref.slice(cut);
-    const m = t.match(/^\[(\p{L}{1,12}\.?)\]\s*(.*)$/u);
-    const runs = [];
-    if (r && r !== last) runs.push({ t: r.replace(/^(\d+)\.([a-e])\b/, '$1$2'), s: SUP | LNUM, sec: 1 }, { t: '\u2009', s: 0, sec: 1 });
-    last = r;
-    if (m) {
-      runs.push({ t: m[1].replace(/\.$/, '') + '. ', s: B });
-      who = m[1];
-    }
-    runs.push(...inline(m ? m[2] : t));
-    const before = out[out.length - 1];
-    // (a section that goes on in the middle of a sentence)
-    if (before && before.k === 'p' && !m && !/[.!?;·:»”"]\s*$/.test(before.runs[before.runs.length - 1].t || '') && !who) before.runs.push({ t: ' ', s: 0 }, ...runs);
-    else out.push({ k: 'p', runs });
-  }
-  return out;
+  // (what is said of itself isn't always so: scholia to a comedy are no verse)
+  const verse = lens[Math.floor(lens.length * 0.9)] < 75 || (!!story.inVerse && lens[lens.length >> 1] < 110);
+  return (verse ? fromRows : fromReferences)(list, inline, story);
 }
 
 const hanHead = (l) => l.trim().length < 46 && HANHEAD.test(l.trim()) && !/[，。；！？．]$/.test(l.trim());
@@ -353,6 +442,11 @@ function tableOf(lines) {
  * A list of what is in the book, at its beginning: Folio makes its own, but the names in it say which lines are headings.
  * Returns { from, to (groups), heads: Map(group → level) } or null.
  */
+/** The page at the end of a line of a list (“Einleitung      1”), or 0. */
+const pageOf = (l) => {
+  const m = (l || '').trim().match(/^(.*\S)(?:\s{2,}|[ .·…]{3,}|(?<=[\p{L}.,)”"’'])\s)(?:p\. ?|S\. ?|Seite )?(\d{1,3})\.?$/u);
+  return m && /\p{L}{2}/u.test(m[1]) && !/\b(?:p|pp|S|vol|No|Nr|Fig|I|II|III|IV|V|VI|VII|VIII|IX|X)\.?,?$/.test(m[1]) ? +m[2] : 0;
+};
 function contentsOf(groups, from) {
   const short = (l) => l.trim().length < 100;
   const name = (l) => norm(l.replace(/(?:[ .·…]{3,}|\s{2,})[\divxlc]+\s*$/i, '').replace(/^\s*[\divxlc]+\s{2,}/i, ''));
@@ -413,6 +507,34 @@ function contentsOf(groups, from) {
     if (names.length > 1) lists.push({ from: i, to: e, names: plates ? [] : names, plates, pages });
     i = Math.max(i, e - 1);
   }
+  // (a list nobody called one: short lines that end with a page, and the pages go up)
+  for (let i = from; i < Math.min(groups.length, from + 40 + groups.length * 0.2); i++) {
+    if (lists.some((l) => i >= l.from && i < l.to) || !pageOf(groups[i].lines[groups[i].lines.length - 1])) continue;
+    let e = i;
+    let idle = 0;
+    let end = i;
+    const at = [];
+    for (; e < groups.length && idle < 4 && !lists.some((l) => e >= l.from && e < l.to); e++) {
+      const ls = groups[e].lines;
+      const own = ls.map(pageOf);
+      const n = own.filter(Boolean).length;
+      if (ls.some((l) => l.trim().length > 118) || (!n && (ls.length > 3 || plain(groups[e]).length > 90)) || (ls.length > 4 && n < 0.4 * ls.length)) break;
+      if (n) (idle = 0), (end = e + 1), at.push(...own.filter(Boolean));
+      else idle++;
+    }
+    const up = at.filter((n, k) => k && n >= at[k - 1]).length;
+    if (at.length < 8 || up < 0.8 * (at.length - 1) || at[at.length - 1] - at[0] < at.length) {
+      i = Math.max(i, end - 1);
+      continue;
+    }
+    const names = groups.slice(i, end).flatMap((x) => x.lines).map((l) => ({ k: name(l), t: l.trim(), inset: l.match(/^ */)[0].length })).filter((n) => n.k);
+    const titled = i > from && /^(?:contents?|inhalt\w*|table des mati[eè]res|indice|índice|index|(?:list of )?(?:illustrations|plates|figures)|verzeichnis\w*|innehåll|indhold|inhoud|sisältö|sisällys|tartalom|treść|spis rzeczy|obsah)\b/.test(norm(plain(groups[i - 1])));
+    // (a calendar, an index of verses: only what is called a list of pages, or names what comes later, is one)
+    const known = names.filter((n) => (alone.get(n.k) || []).some((q) => q >= end)).length;
+    if (titled || known > 0.3 * names.length) lists.push({ from: titled ? i - 1 : i, to: end, names, plates: false, pages: at.length, bare: true });
+    i = end - 1;
+  }
+  lists.sort((a, b) => a.from - b.from);
   if (!lists.length) return null;
   const heads = new Map();
   const least = (ns) => Math.min(...ns.map((n) => n.inset));
@@ -492,20 +614,89 @@ export function readTxt(raw, name = '') {
   let s = raw.replace(/^\ufeff/, '').replace(/\r\n?|[\u2028\u2029\u0085]/g, '\n').replace(/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/g, '').normalize('NFC');
   const story = { title: '', author: '', lang: '', year: 0, blocks: [], notes: new Map(), images: new Map(), others: [], rights: [] };
   s = gutenberg(s, story);
+  // (a scan of the Internet Archive: its stamps, and the library's; the title stands before “BY …”)
+  if (/digiti[sz]ed\s+by\s+(?:the\s+)?(?:internet\s+archive|google|\S+)|archive\.org\s*\/\s*details/i.test(s.slice(0, 20000)) || /_djvu\.txt$/i.test(name)) {
+    const cut = Math.min(24000, s.length >> 3);
+    const STAMP = /digiti[sz]ed\s+by|internet\s+archive|with\s+funding\s+from|archive\.org|\bgoogle\b|^\W*(?:the\s+)?(?:\S+\s+){0,5}(?:university|college|public|theological\s+seminary|state)(?:\s+\S+){0,4}\s+librar(?:y|ies)\W*$|^\W*(?:the\s+)?library\W*$|librar(?:y|ies)\s+of\b|^\W*(?:the\s+)?university\s+of\s+\S+\W*$|^\W*at\s+los\s+angeles\W*$|class\s+mark|call\s+n(?:o|umber)|accession|date\s+due|property\s+of|this\s+book\s+is\s+due|master\s+negative|microform|preservation\s+(?:division|department)|genealogy\s+co|^in\s+(?:19|20)\d\d(?:\s+with\b.*)?\s*$|^\W*(?:\S\W*){0,3}$/i;
+    let first = s.slice(0, cut);
+    // (what Google puts before every book it scanned)
+    const google = first.match(/(?:This is a digital copy of a book|Google\s+This is a|Ceci est une copie num[ée]rique|Dies ist ein digitales Exemplar|Esta es una copia digital)[\s\S]{200,14000}?https?:\s*\/\s*\/\s*books\s*\.\s*google\s*\.\s*\w+\s*\/?\s*\S*/i);
+    if (google) first = first.slice(google.index + google[0].length);
+    const head = first.split('\n').filter((l) => !l.trim() || !STAMP.test(l.trim()));
+    s = head.join('\n') + s.slice(cut);
+    const own = head.map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 160);
+    // The title stands on the half-title, on the title page and again and again over the pages: what is said most often
+    // of the lines it begins with. Whoever stands after “by” wrote it.
+    const letters = (t) => t.toLowerCase().replace(/[^\p{L}]/gu, '');
+    const flat = letters(s.slice(0, 900000));
+    const said = (t) => flat.split(t).length - 1;
+    const HOUSE = /\d{4}|(?:limited|ltd|company|co|press|publish\w*|toronto|london|york|boston|chicago|street|avenue|illustrat\w*|copyright|reserved|edition|volume|vol|author|contents|preface|index|introduction|chapter|library|university|college|society|school)\W*$|^\W*(?:by|author of|with|to|the|and|of|in|printed|published|copyright)\W*$/i;
+    const at = own.findIndex((l, i) => i > 0 && /^by\b/i.test(l) && l.length < 60 && !/^by (?:the same|permission|order)/i.test(l) && /^(?:(?:the )?(?:rev|hon|dr|prof|sir|mrs?|miss)\. ?)?\p{Lu}[\p{L} .,'’-]{3,50}$/iu.test(l.replace(/^by\s*/i, '') || own[i + 1] || ''));
+    let best = null;
+    const all = [];
+    for (let i = 0; i < Math.min(own.length, at > 0 ? at : 70); i++) {
+      for (let n = 1; n < 5 && i + n <= (at > 0 ? at : own.length); n++) {
+        const l = own[i + n - 1];
+        if ((HOUSE.test(l) || /^\W*(?:late |author|member|professor|lecturer|formerly|fellow)\b/i.test(l)) && !(n > 1 && /^(?:and|of|in|the|to|with)$/i.test(l)) && !(n === 1 && /^(?:the|in|to)$/i.test(l))) break;
+        const t = own.slice(i, i + n).join(' ');
+        const k = letters(t);
+        if (t.length > 95) break;
+        if (k.length < 7 || k.length < 0.6 * t.length || HOUSE.test(l)) continue;
+        const c = said(k);
+        if (c < 2) break;
+        const score = Math.min(c, 40) * Math.min(4, t.split(' ').length) * (at > 0 && at - i - n < 4 ? 2 : 1) * (/^[\p{Lu}\P{L}]+$/u.test(t) ? 1.5 : 1) * (/^(?:chapter|part|book)\b/i.test(t) ? 0.1 : 1);
+        all.push({ score, t, k, c });
+        if (!best || score > best.score) best = all[all.length - 1];
+      }
+    }
+    // (“INDIANS” over every other page: of “INDIA AND THE INDIANS”)
+    for (const q of all) if (best && q.k !== best.k && q.k.includes(best.k) && q.c >= Math.max(2, 0.12 * best.c)) best = { ...q, c: best.c };
+    if (best) (story.title = nice(best.t.replace(/^[^\p{L}\p{N}“"«(]+|[^\p{L}\p{N}”"»)!?]+$/gu, ''))), (story.told = true);
+    const who = at > 0 ? (own[at].replace(/^by\s*/i, '') || own[at + 1] || '').replace(/,.*$|[.]\s*$/, '') : '';
+    if (/^\S+(?: \S+){1,5}$/.test(who) && !HOUSE.test(who) && !/\b(?:and|the|of|general|company)\b/i.test(who)) story.author = nice(who);
+    // (none found: its catalogue card may tell, “Reid, David Collins / Industrial reconstruction; …”)
+    const k = own.findIndex((l) => /^\p{Lu}\p{L}+, \p{Lu}\p{L}+(?: \p{Lu}[\p{L}.]*)*(?:, \d{4}-(?:\d{4})?)?\.?$/u.test(l));
+    if (k >= 0 && !story.author) story.author = own[k].replace(/,? \d{4}.*$/, '').replace(/\.$/, '').split(', ').slice(0, 2).reverse().join(' ');
+    if (k >= 0 && !best && own[k + 1] && /^\p{Lu}.{5,80}$/u.test(own[k + 1])) (story.title = own[k + 1].replace(/\s*[;:,.\/].*$/, '')), (story.told = true);
+    if (!story.title) {
+      const l = own.find((l) => /^\p{Lu}[\p{L} ,'’-]{8,70}$/u.test(l) && l.includes(' ') && !HOUSE.test(l));
+      if (l) (story.title = nice(l)), (story.told = true);
+    }
+  }
+  s = s.replace(/^_[ \t]*\n(?=\S)/gm, '_'); // (the sign for slanted type, alone on its line)
+  signs = legendOf(s);
+  // (what was changed in typing it, and what its signs mean, is no beginning for a book: it goes to the end)
+  const told = s.slice(0, 9000).match(/^[ \t]*[[|*{]*[ \t]*(?:Transcriber['’]?s?['’]? (?:Notes?|comments?)|Transcription notes?|Anmerkung(?:en)? (?:zur|des|der) (?:Transkri|Bearbeit)\w*|Notes? (?:du|de) (?:la )?transcri\w+|Not[ae] del? trascri\w+|Notas? del? transcri\w+|Opmerkingen van de bewerk\w+)\b/im);
+  if (told) {
+    const rest = s.slice(told.index);
+    const end = rest.slice(0, 7000).search(/\n[ \t]*\n[ \t]*\n[ \t]*\n/);
+    const cut = end > 60 ? end : rest.slice(0, 5000).search(/\n[ \t]*\n[ \t]*\n/);
+    if (cut > 60) {
+      const note = rest.slice(0, cut).replace(/^[ \t]*[+][-=+]+[+][ \t]*$/gm, '').replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, '$1').replace(/^[ \t]*[[{]|[\]}]\s*$/g, '');
+      s = s.slice(0, told.index).replace(/[ \t]*[+][-=+]+[+][ \t]*\s*$/, '') + rest.slice(cut) + '\n\n\n\n\n' + note + '\n';
+    }
+  }
+  // ([=a], [~u], [oe]: letters there was no other way to type)
+  if ((s.match(/\[[=~):^'`,."][a-zA-Z]\]/g) || []).length > 2) s = s.replace(/\[([=~):^'`,.])([a-zA-Z])\]/g, (m, a, l) => (l + { '=': '\u0304', '~': '\u0303', ')': '\u0306', ':': '\u0308', '^': '\u0302', "'": '\u0301', '`': '\u0300', ',': '\u0327', '.': '\u0307' }[a]).normalize('NFC'));
+  if ((s.match(/\[(?:oe|OE|ae|AE)\]/g) || []).length > 1) s = s.replace(/\[(oe|OE|ae|AE)\]/g, (m, a) => ({ oe: 'œ', OE: 'Œ', ae: 'æ', AE: 'Æ' })[a]);
   // (“Title: …” at its head is no Markdown, but is said there too)
   if (isMarkdown(s, name)) return readMd(/^\s*title:/i.test(s) ? itself(s, story) : s, name, story);
   story.inVerse = /^format:?\s+verse\s*$/im.test(s.slice(0, 3000));
+  story.entries = /^format:?\s+collection\s*$/im.test(s.slice(0, 3000));
   s = itself(s, story);
   // pictures that are not here; a chapter's name may stand in their brackets
   s = s.replace(/^[ \t]*\[\s*(?:Illustration|Blank Page|Decoration|Picture|Frontispiece)\b((?:[^[\]]|\[[^[\]]*\]){0,1500})\]/gim, (m, t) => (t.split('\n').map((l) => l.replace(/[.\s]+$/, '').trim()).find((l) => CHAPTER.test(l) || PART.test(l)) || ''));
-  s = s.replace(/^[ \t]*\/\*(?: ?[A-Z]{3,})?|\*\/[ \t]*$/gm, '').replace(/\[ln_\d+\]/g, ' | ').replace(/\[para\]/g, '');
+  s = s.replace(/^[ \t]*\/\*(?: ?[A-Z]{3,})?|\*\/[ \t]*$/gm, '').replace(/\[ln_[^\]\n]{0,24}\]/g, ' | ').replace(/\[para\]/g, '').replace(/\[spk_[^\]\n]{0,40}\] ?(?=(\p{Lu}[\p{Lu}\p{M}]*[.·:] )?)/gu, (m, own) => (own ? '' : '— '));
+  if (/&(?:lt|gt|amp);/.test(s) && !/<\/?(?:p|div|br|i|b)\b/i.test(s)) s = s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   s = s.replace(/\[(?:pg|p\.|Pg|page) ?[\divxlc]+\]|\{\d{1,4}\}(?=\s*\n)/g, '').replace(/\f/g, '\n\n\n');
   // (two spaces between all words: how some scanners write)
   if ((s.match(/\S {2,3}(?=\S)/g) || []).length > (s.match(/\S (?=\S)/g) || []).length) s = s.replace(/(\S) {2,}(?=\S)/g, '$1 ');
   const t = tongue(s);
+  t.lang = declared(story.said, t.lang);
   story.lang = t.lang;
   story.greek = t.greek;
   story.han = !!t.han;
+  const unspaced = story.han || t.lang === 'ja'; // (no spaces between its words: a line ends where it is full)
 
   let lines = s.split('\n').map((l) => l.replace(/\s+$/, ''));
   const quoted1 = byReference(lines, story);
@@ -516,7 +707,7 @@ export function readTxt(raw, name = '') {
   }
   lines = lines.map((l) => l.replace(/\t/g, '    '));
   // (“~Franz.~”: letters set wide, as German books stress a word)
-  if (lines.filter((l) => /~[^~\s][^~]*~/.test(l)).length > 8) lines = lines.map((l) => l.replace(/~([^~\s](?:[^~]*[^~\s])?)~/g, '_$1_'));
+  for (const c of ['~', '+']) if (signs[c] && lines.filter((l) => l[0] === c && /^.[^~+\s][^~+]{0,30}\..\s/.test(l) && l.indexOf(c, 1) > 0).length > 8) lines = lines.map((l) => (l[0] === c ? l.replace(c, '_').replace(c, '_') : l));
   // (a play: every speaker on a line of his own, with a mark before it)
   const marked = story.han ? null : markSpeakers(lines);
   if (marked) lines = marked;
@@ -540,7 +731,7 @@ export function readTxt(raw, name = '') {
   };
   /** Lines ended on purpose? 1: yes, 0: no, ½: can't be told by themselves. */
   const ended = (ls, i) => {
-    if (ls.length < 2 || story.han) return 0;
+    if (ls.length < 2 || unspaced) return 0;
     if (ls.some((l, k) => k + 1 < ls.length && /\p{Ll}[-¬]$/u.test(l) && /^\s*\p{Ll}/u.test(ls[k + 1]))) return 0; // (a word cut in two)
     // (long verses that go on, set in, on a second line)
     const insets = ls.map((l) => l.match(/^ */)[0].length);
@@ -577,6 +768,8 @@ export function readTxt(raw, name = '') {
     if (one.length > 110 || BREAK.test(one)) return 0;
     if (story.han) return one.length < 46 && HANHEAD.test(one) && !/[，。；！？]$/.test(one) ? (HANPART.test(one) ? 1 : 2) : x.lines.length === 1 && one.length < 22 && !/[，。；：！？、」]/.test(one) && groups[i + 1] && plain(groups[i + 1]).length > 40 ? 3 : 0;
     if (talks && talks(x)) return 0;
+    // (“_Vor dem Thor._”: slanted, by itself, after a wide gap)
+    if (x.lines.length === 1 && x.gap >= Math.max(4, usual + 2) && /^\s*_[^_]{3,60}_\s*$/.test(x.lines[0])) return 2;
     if (PART.test(one) && !/[,;]$/.test(one)) return 1;
     if (CHAPTER.test(one) || ORDINAL.test(one)) return 2;
     if (paged) return SOLO.test(one) && x.lines.length === 1 ? 2 : 0;
@@ -615,7 +808,7 @@ export function readTxt(raw, name = '') {
     while (e < Math.min(groups.length, i0 + 30) && (small(e) || said.has(e)) && !strong(e)) e++;
     // (the last of them may be the name of what follows)
     if (e < groups.length && !strong(e) && kinds[e - 1]) e--;
-    if (e - i0 > 1 && (strong(e) || tells(e) || tells(e + 1)) && !story.han) for (let i = i0; i < e; i++) if (!said.has(i)) plate.add(i);
+    if (!story.fronted && e - i0 > 1 && (strong(e) || tells(e) || tells(e + 1)) && !story.han) for (let i = i0; i < e; i++) if (!said.has(i)) plate.add(i);
     let z = groups.length - 1;
     while (z > i0 && (small(z) || said.has(z)) && !strong(z) && groups.length - z < 12) z--;
     for (let i = z + 1; i < groups.length; i++) if (kinds[i]) plate.add(i);
@@ -699,7 +892,8 @@ export function readTxt(raw, name = '') {
     }
     if (plate.has(i)) {
       // (as it stood, each line by itself)
-      x.lines.forEach((l, k) => blocks.push({ k: 'p', align: 'center', gap: !k && blocks.length > 0, runs: say(l.trim()) }));
+      const own = x.lines.reduce((a, l, k) => (k && /^\s*\p{Ll}/u.test(l) && x.lines[k - 1].length > 0.8 * wide ? (a[a.length - 1] += ' ' + l.trim()) : a.push(l.trim()), a), []);
+      own.forEach((l, k) => blocks.push({ k: 'p', align: 'center', gap: !k && blocks.length > 0, runs: say(l) }));
       continue;
     }
     if (kinds[i]) {
@@ -750,7 +944,7 @@ export function readTxt(raw, name = '') {
       blocks.push({ k: 'table', rows: rows.map((r, n) => r.map((c) => ({ runs: c ? say(c) : [], head: head && !n }))) });
       continue;
     }
-    let text = join(x.lines.map((l) => l.trim()), story.han);
+    let text = join(x.lines.map((l) => l.trim()), unspaced);
     const sec = text.match(/^\*(\d{1,4})\*\s+(?=\S)/);
     if (sec) text = text.slice(sec[0].length);
     const trims = x.lines.map((l) => l.trim());
@@ -811,6 +1005,10 @@ function done(story) {
   noEnd(story);
   open(story);
   asPlay(story);
+  counted(story.blocks);
+  // (where “_” is the sign for letters set wide)
+  if (signs._ !== I) for (const b of [...story.blocks, ...[...story.notes.values()].flat()]) for (const r of b.runs || []) if (r.s & I && !(b.cls === 'stage')) r.s = (r.s & ~I) | signs._;
+  signs = USUAL;
   return story;
 }
 /** Which headings begin a page: chapters of a page or more, not the numbers over short pieces. */

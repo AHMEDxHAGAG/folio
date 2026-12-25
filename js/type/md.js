@@ -3,6 +3,7 @@
 import { I, B, SUP, LNUM } from './faces.js';
 import { gatherNotes, noEnd, oldPages, said } from './gather.js';
 import { asPlay, fromRows } from './plays.js';
+import { fromReferences, lead } from './prose.js';
 import { nice, open, tidy, tongue } from './txt.js';
 
 /** Told by its name, or by headings with # and something else only Markdown has. */
@@ -74,6 +75,7 @@ export function readMd(raw, name, story) {
   story.publisher ||= get('publisher');
   for (const k of ['translator', 'editor']) if (about[k]) story.others.push(about[k]);
   s = s.replace(/<!--[\s\S]*?-->/g, '');
+  if (about.eul_wid) s = s.replace(/\[ln_[^\]\n]{0,24}\]/g, ' | ').replace(/\[para\]/g, '').replace(/\[spk_[^\]\n]{0,40}\] ?(?=(\p{Lu}[\p{Lu}\p{M}]*[.·:] )?)/gu, (m, own) => (own ? '' : '— '));
   const t = tongue(s.replace(/https?:\S+/g, ''));
   Object.assign(story, { lang: t.lang, greek: t.greek, han: !!t.han });
 
@@ -84,7 +86,9 @@ export function readMd(raw, name, story) {
     for (const l of s.split('\n')) {
       const h = l.match(/^#{2,5}\s+(.+?)\s*$/);
       if (h) {
-        ref = /\d|^unknown/i.test(h[1]) && h[1].length < 28 ? h[1] : null;
+        // (Eulogikon's: whatever it says, verses stand under it)
+        if (about.eul_wid && !/^(?:text|licen[cs]e|provenance|about)\b/i.test(h[1])) ref = /^###/.test(l) ? h[1] : (rows.push({ ref: '', t: h[1] }), '');
+        else ref = /\d|^unknown/i.test(h[1]) && h[1].length < 28 ? h[1] : null;
         continue;
       }
       const t = l.trim();
@@ -98,12 +102,50 @@ export function readMd(raw, name, story) {
       else if (/^\*\[[^\]]*\]\*$/.test(t)) continue;
       else rows.push({ ref, t: t.replace(/\\([\\`*_{}[\]()#+.!|<>~-])/g, '$1') });
     }
-    const verses = rows.length > 40 && rows.filter((r) => r.t.length < 100).length > 0.4 * rows.length;
+    const verses = (about.eul_wid && /^verse$/i.test(about.format || '') && rows.length > 0) || rows.length > 40 && rows.filter((r) => r.t.length < 100).length > 0.4 * rows.length;
     if (verses) {
       const at = s.search(/^#{1,3} (?:licen[cs]e|provenance)/im);
       if (at > 0) story.rights.push(...s.slice(at).split('\n').slice(1).map((l) => l.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#]/g, '').trim()).filter((l) => l.length > 3));
       story.title ||= (s.match(/^# (.+)$/m) || [])[1] || name;
       story.blocks = fromRows(rows, (t) => spans(t.replace(/([*_`])/g, '\\$1'), { has: () => false, sections: false }), story);
+      story.eul = !!about.eul_wid;
+      oldPages(story);
+      return story;
+    }
+  }
+
+  // “### Apol 17 a”, and under it what stands there
+  const marks = (s.match(/^#{2,5} .+$/gm) || []).filter((h) => !/^#+ (?:text|licen[cs]e|provenance|about)\b/i.test(h));
+  const work = lead(marks.map((h) => h.replace(/^#+ /, ''))).replace(/\W+$/, '');
+  const low = about.eul_wid && marks.some((h) => /^###/.test(h)); // (there “##” is a title in the text)
+  const refs = about.eul_wid ? marks.filter((h) => (!low || /^###/.test(h)) && /\d|^#+ unknown/i.test(h) || (work && h.replace(/^#+ /, '').startsWith(work))) : marks.filter((h) => /^#+ (?:[^\d]{0,24}\d[\d\sa-zA-Z.,()*?-]{0,18}|unknown)$/.test(h) && !/\p{L}{4,}\s+\p{L}{4,}/u.test(h));
+  if ((refs.length > 7 && refs.length > 0.85 * marks.length && (about.eul_wid || (refs.length > 12 && s.length / refs.length < 1300))) || (about.eul_wid && refs.length > 0.8 * marks.filter((h) => !low || /^###/.test(h)).length && refs.length)) {
+    const refSet = new Set((about.eul_wid ? marks.filter((h) => !low || /^###/.test(h)) : refs).map((h) => h.trim())); // (“### pro t” too, though nothing in it counts)
+    let turn = '';
+    const rows = [];
+    let ref = null;
+    for (const l of s.split('\n')) {
+      const h = l.match(/^#{1,6}\s+(.+?)\s*$/);
+      if (h) ref = /^#{2,5} /.test(l) && refSet.has(l.trim()) ? h[1].replace(/^\[(\d+)\]$/, '($1)') : /^#+ (?:licen[cs]e|provenance)/i.test(l) ? null : ref && /^#{1,2} /.test(l) ? null : ref;
+      if (h && low && /^## /.test(l) && marks.includes(l)) (rows.push({ ref: '(t)', t: h[1] }), (ref = ''));
+      if (h || ref === null || !l.trim()) continue;
+      const t = l.trim();
+      const last = rows[rows.length - 1];
+      const crux = t.match(/^\*?\[crux:\s*(.*?)\s*\]\*?$/);
+      const alone = t.match(/^\*\*(.{1,40}?)\*\*$/);
+      if (crux && last) last.t = last.t.replace(crux[1], `†${crux[1]}†`);
+      else if (/^\*\[[^\]]*\]\*$/.test(t)) continue;
+      else if (alone) turn = /^[—–-]+$/.test(alone[1]) ? '— ' : `**${alone[1].trim()}** `; // (who speaks now; or only that somebody else does)
+      else rows.push({ ref, t: turn + t.replace(/\\([\\`*_{}[\]()#+.!|<>~-])/g, '$1') }), (turn = '');
+    }
+    if (rows.length > (about.eul_wid ? 0 : 7)) {
+      const at = s.search(/^#{1,3} (?:licen[cs]e|provenance)/im);
+      if (at > 0) story.rights.push(...s.slice(at).split('\n').slice(1).map((l) => l.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#]/g, '').trim()).filter((l) => l.length > 3));
+      story.title ||= (s.match(/^# (.+)$/m) || [])[1] || name;
+      story.entries = /^collection$/i.test(about.format || '');
+      story.blocks = fromReferences(rows, (t) => spans(t.replace(/([*_`])/g, '\\$1'), { has: () => false, sections: false }), story);
+      story.eul = !!about.eul_wid;
+      oldPages(story);
       return story;
     }
   }
